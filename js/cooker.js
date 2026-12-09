@@ -95,16 +95,21 @@ function extractJsonString(rawText) {
   // Strip reasoning blocks if a thinking model was used
   cleaned = cleaned.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
 
-  // Strip surrounding markdown code fences if present
-  cleaned = cleaned
-    .replace(/^```(?:json)?\s*/i, "")
-    .replace(/\s*```$/i, "")
-    .trim();
+  // 1. Prefer a fenced code block anywhere in the reply (ignores chatty intro text)
+  const fenceMatch = cleaned.match(/```(?:json)?\s*(\{[\s\S]*?\})\s*```/i);
+  if (fenceMatch) {
+    return fenceMatch[1].trim();
+  }
 
-  const firstBrace = cleaned.indexOf("{");
+  // 2. Find the real JSON object start (`{` followed by `"`) so {{char}} / {{user}} are skipped
+  const jsonStartMatch = cleaned.match(/\{\s*"/);
+  const firstBrace = jsonStartMatch ? jsonStartMatch.index : -1;
   const lastBrace = cleaned.lastIndexOf("}");
+
   if (firstBrace === -1 || lastBrace === -1 || lastBrace <= firstBrace) {
-    throw new Error("The model did not return a valid JSON object. Try cooking again or use a different model slug.");
+    console.error("[Bot Cooker] Raw model output:", rawText);
+    const preview = cleaned.replace(/\s+/g, " ").slice(0, 120);
+    throw new Error(`Model did not return JSON. Reply started with: "${preview}"`);
   }
 
   return cleaned.slice(firstBrace, lastBrace + 1);
@@ -122,9 +127,45 @@ export function parseCookedBot(rawText) {
     try {
       parsed = JSON.parse(repaired);
     } catch (err) {
+      console.error("[Bot Cooker] Raw model output:", rawText);
       throw new Error(`Could not parse model JSON output: ${err.message}`);
     }
   }
+
+  const rawLore = Array.isArray(parsed.lore) ? parsed.lore : [];
+  const normalizedLore = rawLore
+    .slice(0, MAX_LORE_PIECES)
+    .map((entry) => {
+      const type = normalizeLoreType(entry?.type);
+      const typeDef = LORE_TYPES.find((t) => t.key === type);
+      const keywords = Array.isArray(entry?.keywords)
+        ? entry.keywords.map((k) => String(k).trim()).filter(Boolean)
+        : typeof entry?.keywords === "string"
+        ? entry.keywords.split(",").map((k) => k.trim()).filter(Boolean)
+        : [];
+
+      return {
+        id: uid("lore"),
+        type,
+        name: String(entry?.name || "Untitled Lore").trim(),
+        keywords,
+        alwaysActive:
+          typeof entry?.alwaysActive === "boolean"
+            ? entry.alwaysActive
+            : Boolean(typeDef?.defaultAlways),
+        content: String(entry?.content || "").trim(),
+      };
+    })
+    .filter((item) => item.name && item.content);
+
+  return {
+    name: String(parsed.name || "Untitled Bot").trim(),
+    description: String(parsed.description || "").trim(),
+    greeting: String(parsed.greeting || "").trim(),
+    customInstruction: String(parsed.customInstruction || "").trim(),
+    lore: normalizedLore,
+  };
+}
 
   const rawLore = Array.isArray(parsed.lore) ? parsed.lore : [];
   const normalizedLore = rawLore
