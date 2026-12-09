@@ -1,0 +1,555 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Monolith RP</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Mobile Drawer Backdrop -->
+    <div id="drawer-backdrop" class="drawer-backdrop hidden"></div>
+
+    <!-- LEFT SIDEBAR: Bots, Chats, Personas, Settings -->
+    <aside id="left-sidebar" class="sidebar sidebar-left">
+      <div class="sidebar-header">
+        <span class="brand">MONOLITH</span>
+        <button id="btn-close-left" class="icon-btn mobile-only" title="Close">✕</button>
+      </div>
+
+      <div class="sidebar-tabs">
+        <button class="tab-btn active" data-tab="bots">Bots</button>
+        <button class="tab-btn" data-tab="chats">Chats</button>
+        <button class="tab-btn" data-tab="personas">Personas</button>
+      </div>
+
+      <!-- TAB: BOTS -->
+      <div id="tab-bots" class="tab-panel active">
+        <div class="panel-actions btn-row">
+          <button id="btn-cook-bot" class="btn btn-primary" style="flex:1.3;">✦ Cook Bot</button>
+          <button id="btn-new-bot" class="btn btn-secondary" style="flex:1;">+ Manual</button>
+        </div>
+        <div id="bot-list" class="item-list"></div>
+      </div>
+
+      <!-- TAB: CHATS (Tied to Selected Bot) -->
+      <div id="tab-chats" class="tab-panel">
+        <div class="panel-actions">
+          <button id="btn-new-chat" class="btn btn-primary btn-full">+ New Chat</button>
+        </div>
+        <div id="chat-list-header" class="sub-label">Select a bot first</div>
+        <div id="chat-list" class="item-list"></div>
+      </div>
+
+      <!-- TAB: PERSONAS -->
+      <div id="tab-personas" class="tab-panel">
+        <div class="panel-actions">
+          <button id="btn-new-persona" class="btn btn-primary btn-full">+ New Persona</button>
+        </div>
+        <div id="persona-list" class="item-list"></div>
+      </div>
+
+      <div class="sidebar-footer">
+        <button id="btn-open-settings" class="btn btn-ghost btn-full">API &amp; Backup Settings</button>
+      </div>
+    </aside>
+
+    <!-- CENTER: MAIN CHAT WORKSPACE -->
+    <main class="chat-workspace">
+      <header class="chat-header">
+        <div class="header-left">
+          <button id="btn-toggle-left" class="icon-btn" title="Menu">☰</button>
+          <div id="active-bot-avatar" class="avatar avatar-sm">?</div>
+          <div class="header-info">
+            <div id="active-bot-name" class="header-title">No Bot Selected</div>
+            <div id="active-chat-meta" class="header-sub">Create or select a bot to begin</div>
+          </div>
+        </div>
+        <div class="header-right">
+          <button id="btn-edit-active-bot" class="icon-btn hidden" title="Edit Bot">✎</button>
+          <button id="btn-toggle-right" class="icon-btn" title="Chat Settings">⚙</button>
+        </div>
+      </header>
+
+      <section id="chat-feed" class="chat-feed">
+        <div class="empty-state">
+          <h2>Ready to Roleplay</h2>
+          <p>Add your OpenRouter key in <strong>API &amp; Backup Settings</strong>, then create a bot from the left panel.</p>
+        </div>
+      </section>
+
+      <footer class="composer-bar">
+        <div class="composer-inner">
+          <textarea
+            id="chat-input"
+            rows="1"
+            placeholder="Write your message... (*actions* and &quot;dialogue&quot;)"
+            disabled
+          ></textarea>
+          <button id="btn-send" class="btn btn-primary send-btn" disabled title="Send">Send</button>
+          <button id="btn-stop" class="btn btn-danger send-btn hidden" title="Stop">Stop</button>
+        </div>
+      </footer>
+    </main>
+
+    <!-- RIGHT SIDEBAR: Chat Controls (Expanded in Phase 2) -->
+    <aside id="right-sidebar" class="sidebar sidebar-right collapsed">
+      <div class="sidebar-header">
+        <span class="sidebar-title">Chat Settings</span>
+        <button id="btn-close-right" class="icon-btn" title="Close">✕</button>
+      </div>
+
+      <div class="sidebar-scroll">
+        <div class="control-group">
+          <label for="chat-model-slug">Chat Model Slug (Override)</label>
+          <input
+            type="text"
+            id="chat-model-slug"
+            placeholder="Leave blank to use default slug"
+          />
+          <small class="hint">Provider locked: DeepInfra (Fallback ON)</small>
+        </div>
+
+        <div class="control-group">
+          <label>Active Persona</label>
+          <div id="active-persona-badge" class="badge-box">Default (User)</div>
+        </div>
+
+        <div class="control-group">
+          <label>Response Length</label>
+          <div id="length-selector" class="segmented-control">
+            <button type="button" class="seg-btn" data-length="short">Short</button>
+            <button type="button" class="seg-btn active" data-length="medium">Medium</button>
+            <button type="button" class="seg-btn" data-length="long">Long</button>
+          </div>
+        </div>
+
+        <div class="control-group">
+          <label>Bot Agency / Difficulty</label>
+          <div id="difficulty-selector" class="segmented-control">
+            <button type="button" class="seg-btn" data-difficulty="1">1 · Pliant</button>
+            <button type="button" class="seg-btn active" data-difficulty="2">2 · Balanced</button>
+            <button type="button" class="seg-btn" data-difficulty="3">3 · Strict</button>
+          </div>
+          <small id="difficulty-hint" class="hint">Balanced: responds naturally to your lead.</small>
+        </div>
+
+        <div class="control-group">
+          <label for="user-custom-instruction">User Custom Instruction (Top Priority)</label>
+          <textarea
+            id="user-custom-instruction"
+            rows="4"
+            placeholder="Optional. Overrides default behavior whenever filled..."
+          ></textarea>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="lore-panel-header">
+          <div>
+            <div class="lore-panel-title">Scene Lore</div>
+            <small id="active-lore-count" class="hint" style="margin-top:0;">0 active / 0 total</small>
+          </div>
+          <button type="button" id="btn-manage-lore" class="btn btn-secondary btn-sm">Manage</button>
+        </div>
+
+        <div id="active-lore-list" class="lore-indicator-list">
+          <div class="hint">Select a bot to inspect lore.</div>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="lore-panel-header">
+          <div>
+            <div class="lore-panel-title">Rolling Memory</div>
+            <small id="memory-status-summary" class="hint" style="margin-top:0;">0 / 40 active · 0 blocks</small>
+          </div>
+          <button type="button" id="btn-open-memory" class="btn btn-secondary btn-sm">Blocks</button>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- MODAL: BOT EDITOR -->
+  <div id="modal-bot" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-bot-title">Create Bot</h3>
+        <button class="icon-btn modal-close" data-close="modal-bot">✕</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="bot-id" />
+
+        <div class="avatar-upload-row">
+          <div id="bot-avatar-preview" class="avatar avatar-lg">?</div>
+          <div class="avatar-upload-controls">
+            <label class="btn btn-secondary btn-sm">
+              Upload Icon
+              <input type="file" id="bot-avatar-input" accept="image/*" hidden />
+            </label>
+            <button type="button" id="btn-clear-avatar" class="btn btn-ghost btn-sm">Clear</button>
+            <small class="hint">Optional. Auto-cropped &amp; compressed.</small>
+          </div>
+        </div>
+
+        <div class="control-group">
+          <label for="bot-name">Bot Name *</label>
+          <input type="text" id="bot-name" placeholder="e.g., Monika" />
+        </div>
+
+        <div class="control-group">
+          <label for="bot-model-override">Default Model Slug (Optional)</label>
+          <input type="text" id="bot-model-override" placeholder="e.g., deepseek/deepseek-chat-v3-0324" />
+        </div>
+
+        <div class="control-group">
+          <label for="bot-description">Character Description &amp; Premise *</label>
+          <textarea id="bot-description" rows="5" placeholder="Who is {{char}}? Setting, personality, tone..."></textarea>
+        </div>
+
+        <div class="control-group">
+          <label for="bot-greeting">Greeting Message</label>
+          <textarea id="bot-greeting" rows="4" placeholder='*She looks up from the desk.* "Hey {{user}}, glad you made it."'></textarea>
+        </div>
+
+        <div class="control-group">
+          <label for="bot-custom-inst">Bot System Instruction (Optional)</label>
+          <textarea id="bot-custom-inst" rows="3" placeholder="Special writing style, quirks, or rules for this bot..."></textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-delete-bot" class="btn btn-danger hidden">Delete Bot</button>
+        <div class="spacer"></div>
+        <button class="btn btn-ghost modal-close" data-close="modal-bot">Cancel</button>
+        <button id="btn-save-bot" class="btn btn-primary">Save Bot</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: PERSONA EDITOR -->
+  <div id="modal-persona" class="modal hidden">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h3 id="modal-persona-title">New Persona</h3>
+        <button class="icon-btn modal-close" data-close="modal-persona">✕</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="persona-id" />
+        <div class="control-group">
+          <label for="persona-name">Persona Name *</label>
+          <input type="text" id="persona-name" placeholder="e.g., Ichiro" />
+        </div>
+        <div class="control-group">
+          <label for="persona-content">Persona Description</label>
+          <textarea id="persona-content" rows="5" placeholder="Appearance, background, personality, role in the story..."></textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-delete-persona" class="btn btn-danger hidden">Delete</button>
+        <div class="spacer"></div>
+        <button class="btn btn-ghost modal-close" data-close="modal-persona">Cancel</button>
+        <button id="btn-save-persona" class="btn btn-primary">Save Persona</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: GLOBAL SETTINGS & JSON BACKUP -->
+  <div id="modal-settings" class="modal hidden">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h3>API &amp; Backup Settings</h3>
+        <button class="icon-btn modal-close" data-close="modal-settings">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="control-group">
+          <label for="setting-api-key">OpenRouter API Key</label>
+          <input type="password" id="setting-api-key" placeholder="sk-or-v1-..." autocomplete="off" />
+          <small class="hint">Stored locally in your browser's IndexedDB.</small>
+        </div>
+
+        <div class="control-group">
+          <label for="setting-chat-model">Default Chat Model Slug</label>
+          <input type="text" id="setting-chat-model" placeholder="deepseek/deepseek-chat-v3-0324" />
+        </div>
+
+        <div class="control-group">
+          <label for="setting-summary-model">Dedicated Summarizer Model Slug (Phase 4)</label>
+          <input type="text" id="setting-summary-model" placeholder="deepseek/deepseek-chat-v3-0324" />
+          <small class="hint">Used for 40-message memory compression.</small>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="control-group">
+          <label>Cross-Device Transfer (JSON)</label>
+          <div class="btn-row">
+            <button id="btn-export-json" class="btn btn-secondary">Export All Data</button>
+            <label class="btn btn-secondary">
+              Import JSON
+              <input type="file" id="input-import-json" accept="application/json" hidden />
+            </label>
+          </div>
+          <small class="hint">Exports all bots, chats, branches, personas, and settings (excluding API key for safety unless toggled).</small>
+          <label class="checkbox-row">
+            <input type="checkbox" id="export-include-key" />
+            <span>Include API Key in export file</span>
+          </label>
+          <hr class="divider" />
+
+        <div class="control-group">
+          <label>Cloud Sync via Private GitHub Gist (Optional)</label>
+          <input type="password" id="setting-gist-token" placeholder="GitHub Token (ghp_... with gist scope)" autocomplete="off" style="margin-bottom:8px;" />
+          <input type="text" id="setting-gist-id" placeholder="Gist ID (auto-filled after first Push)" style="margin-bottom:8px;" />
+          <div class="btn-row">
+            <button type="button" id="btn-gist-push" class="btn btn-secondary btn-sm">↑ Push to Cloud</button>
+            <button type="button" id="btn-gist-pull" class="btn btn-secondary btn-sm">↓ Pull from Cloud</button>
+          </div>
+          <small class="hint">Syncs bots, chats, lore, memory blocks, and personas across phone &amp; laptop.</small>
+        </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost modal-close" data-close="modal-settings">Cancel</button>
+        <button id="btn-save-settings" class="btn btn-primary">Save Settings</button>
+      </div>
+    </div>
+  </div>
+
+<!-- MODAL: LOREBOOK MANAGER -->
+  <div id="modal-lore" class="modal hidden">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <div>
+          <h3 id="modal-lore-title">Lorebook</h3>
+          <small id="modal-lore-quota" class="hint" style="margin-top:2px;">0 / 25 pieces</small>
+        </div>
+        <button class="icon-btn modal-close" data-close="modal-lore">✕</button>
+      </div>
+
+      <div class="modal-body lore-modal-body">
+        <!-- Filter & Add Bar -->
+        <div class="lore-toolbar">
+          <div id="lore-filter-tabs" class="lore-filter-tabs">
+            <button type="button" class="filter-chip active" data-type="all">All</button>
+            <button type="button" class="filter-chip" data-type="character">Character</button>
+            <button type="button" class="filter-chip" data-type="premise">Premise</button>
+            <button type="button" class="filter-chip" data-type="race">Race</button>
+            <button type="button" class="filter-chip" data-type="location">Location</button>
+            <button type="button" class="filter-chip" data-type="rules">Rules</button>
+            <button type="button" class="filter-chip" data-type="items">Items</button>
+          </div>
+          <button type="button" id="btn-add-lore" class="btn btn-primary btn-sm">+ Add Piece</button>
+        </div>
+
+        <!-- Inline Editor Form (Hidden until Add/Edit clicked) -->
+        <div id="lore-editor-form" class="lore-editor-form hidden">
+          <input type="hidden" id="lore-edit-id" />
+          <div class="form-row-2">
+            <div class="control-group">
+              <label for="lore-type">Lore Type *</label>
+              <select id="lore-type">
+                <option value="character">Character</option>
+                <option value="premise">Premise</option>
+                <option value="race">Race / Species</option>
+                <option value="location">Location</option>
+                <option value="rules">Rules</option>
+                <option value="items">Items</option>
+              </select>
+            </div>
+            <div class="control-group">
+              <label for="lore-name">Entry Name *</label>
+              <input type="text" id="lore-name" placeholder="e.g., Sayori / Clubroom / Magic Rules" />
+            </div>
+          </div>
+
+          <div class="control-group">
+            <label for="lore-keywords">Trigger Keywords (comma-separated)</label>
+            <input type="text" id="lore-keywords" placeholder="e.g., sayori, vice president, bow" />
+            <small class="hint">Entry Name is always checked automatically. Triggers scan the last 6 messages.</small>
+          </div>
+
+          <div class="control-group">
+            <label class="checkbox-row" style="margin-top:0;">
+              <input type="checkbox" id="lore-always-active" />
+              <span>Always Active (inject into every message regardless of keywords)</span>
+            </label>
+          </div>
+
+          <div class="control-group">
+            <label for="lore-content">Lore Content *</label>
+            <textarea id="lore-content" rows="4" placeholder="Concise facts the LLM needs when this lore is active..."></textarea>
+          </div>
+
+          <div class="btn-row" style="justify-content:flex-end;">
+            <button type="button" id="btn-delete-lore" class="btn btn-danger btn-sm hidden">Delete</button>
+            <div class="spacer"></div>
+            <button type="button" id="btn-cancel-lore" class="btn btn-ghost btn-sm">Cancel</button>
+            <button type="button" id="btn-save-lore" class="btn btn-primary btn-sm">Save Piece</button>
+          </div>
+        </div>
+
+        <!-- Lore Entries List -->
+        <div id="lore-manager-list" class="lore-manager-list"></div>
+      </div>
+    </div>
+  </div>
+
+<!-- MODAL: AI BOT COOKER (PHASE 3) -->
+  <div id="modal-cooker" class="modal hidden">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <div>
+          <h3 id="cooker-modal-title">✦ Bot Cooker</h3>
+          <small id="cooker-modal-sub" class="hint" style="margin-top:2px;">Provide a premise &amp; wiki files — let the LLM build the bot and lorebook.</small>
+        </div>
+        <button class="icon-btn" id="btn-close-cooker">✕</button>
+      </div>
+
+      <!-- STEP 1: INGREDIENTS -->
+      <div id="cooker-step-input" class="modal-body">
+        <div class="avatar-upload-row">
+          <div id="cooker-avatar-preview" class="avatar avatar-lg">?</div>
+          <div class="avatar-upload-controls">
+            <label class="btn btn-secondary btn-sm">
+              Upload Icon
+              <input type="file" id="cooker-avatar-input" accept="image/*" hidden />
+            </label>
+            <button type="button" id="btn-cooker-clear-avatar" class="btn btn-ghost btn-sm">Clear</button>
+            <small class="hint">Optional. Leave blank for letter avatar.</small>
+          </div>
+        </div>
+
+        <div class="control-group">
+          <label for="cooker-model-slug">OpenRouter Model Slug *</label>
+          <input type="text" id="cooker-model-slug" placeholder="e.g., deepseek/deepseek-chat-v3-0324" />
+          <small class="hint">Used to cook this bot and saved as this bot's default model (DeepInfra + Fallback ON).</small>
+        </div>
+
+        <div class="control-group">
+          <label for="cooker-premise">General Premise &amp; Greeting Direction *</label>
+          <textarea
+            id="cooker-premise"
+            rows="5"
+            placeholder="Describe the world, scenario, tone, and how the opening greeting should start..."
+          ></textarea>
+        </div>
+
+        <div class="control-group">
+          <label>Character / Wiki Reference Files (.txt, .md)</label>
+          <div class="btn-row" style="align-items:center;">
+            <label class="btn btn-secondary btn-sm">
+              + Attach .txt Files
+              <input type="file" id="cooker-files-input" accept=".txt,.md,text/plain" multiple hidden />
+            </label>
+            <small class="hint" style="margin-top:0;">Attach one or more wiki dumps (e.g., Monika.txt, World.txt).</small>
+          </div>
+          <div id="cooker-file-chips" class="file-chip-list"></div>
+        </div>
+
+        <div class="control-group">
+          <label for="cooker-raw-paste">Or Paste Wiki / Character Info Directly (Optional)</label>
+          <textarea
+            id="cooker-raw-paste"
+            rows="4"
+            placeholder="Paste raw wiki text, character bios, or lore notes here..."
+          ></textarea>
+        </div>
+
+        <!-- Loading Banner -->
+        <div id="cooker-loading" class="cooker-loading hidden">
+          <div class="spinner"></div>
+          <div>
+            <div style="font-weight:600; font-size:13px;">Cooking bot &amp; extracting lore pieces...</div>
+            <small class="hint" style="margin-top:2px;">This usually takes 5–20 seconds depending on the model and file size.</small>
+          </div>
+        </div>
+      </div>
+
+      <!-- STEP 2: REVIEW & EDIT COOKED BOT -->
+      <div id="cooker-step-review" class="modal-body hidden">
+        <div class="control-group">
+          <label for="cooked-name">Bot Name *</label>
+          <input type="text" id="cooked-name" />
+        </div>
+
+        <div class="control-group">
+          <label for="cooked-description">Description &amp; Premise *</label>
+          <textarea id="cooked-description" rows="4"></textarea>
+        </div>
+
+        <div class="control-group">
+          <label for="cooked-greeting">Opening Greeting</label>
+          <textarea id="cooked-greeting" rows="4"></textarea>
+        </div>
+
+        <div class="control-group">
+          <label for="cooked-custom-inst">Bot System Instruction</label>
+          <textarea id="cooked-custom-inst" rows="3"></textarea>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="lore-panel-header">
+          <div>
+            <div class="lore-panel-title">Generated Lore Pieces</div>
+            <small id="cooked-lore-count" class="hint" style="margin-top:0;">0 / 25 pieces</small>
+          </div>
+          <button type="button" id="btn-cooked-add-lore" class="btn btn-secondary btn-sm">+ Add Piece</button>
+        </div>
+
+        <div id="cooked-lore-list" class="cooked-lore-list"></div>
+      </div>
+
+      <!-- FOOTER STEP 1 -->
+      <div id="cooker-footer-input" class="modal-footer">
+        <button type="button" id="btn-cooker-cancel" class="btn btn-ghost">Cancel</button>
+        <div class="spacer"></div>
+        <button type="button" id="btn-cooker-run" class="btn btn-primary">✦ Cook Bot</button>
+      </div>
+
+      <!-- FOOTER STEP 2 -->
+      <div id="cooker-footer-review" class="modal-footer hidden">
+        <button type="button" id="btn-cooker-back" class="btn btn-ghost">← Back / Re-cook</button>
+        <div class="spacer"></div>
+        <button type="button" id="btn-cooker-save" class="btn btn-primary">Save Bot &amp; Start Chat</button>
+      </div>
+    </div>
+  </div>
+
+<!-- MODAL: ROLLING MEMORY BLOCKS (PHASE 4) -->
+  <div id="modal-memory" class="modal hidden">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <div>
+          <h3>Rolling Memory Blocks</h3>
+          <small id="modal-memory-meta" class="hint" style="margin-top:2px;">0 / 10 blocks · Trims oldest 30 at every 40 active messages</small>
+        </div>
+        <button class="icon-btn modal-close" data-close="modal-memory">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="lore-toolbar">
+          <small class="hint" style="margin-top:0;">
+            Messages above the memory cutoff stay visible in chat history but are omitted from LLM prompts.
+          </small>
+          <button type="button" id="btn-force-summarize" class="btn btn-secondary btn-sm">Summarize Oldest 30 Now</button>
+        </div>
+
+        <div id="memory-blocks-list" class="cooked-lore-list"></div>
+      </div>
+
+      <div class="modal-footer">
+        <button class="btn btn-ghost modal-close" data-close="modal-memory">Close</button>
+        <div class="spacer"></div>
+        <button type="button" id="btn-save-memory-blocks" class="btn btn-primary">Save Block Edits</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST NOTIFICATION -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

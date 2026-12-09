@@ -1,0 +1,268 @@
+const DB_NAME = "MonolithRP_DB";
+const DB_VERSION = 1;
+
+const DEFAULT_SETTINGS = {
+  id: "global",
+  apiKey: "",
+  chatModel: "deepseek/deepseek-chat-v3-0324",
+  summaryModel: "deepseek/deepseek-chat-v3-0324",
+  activePersonaId: null,
+};
+
+let dbPromise = null;
+
+function openDB() {
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = (e) => {
+      const db = e.target.result;
+      if (!db.objectStoreNames.contains("settings")) {
+        db.createObjectStore("settings", { keyPath: "id" });
+      }
+      if (!db.objectStoreNames.contains("bots")) {
+        db.createObjectStore("bots", { keyPath: "id" });
+      }
+      if (!db.objectStoreNames.contains("chats")) {
+        const store = db.createObjectStore("chats", { keyPath: "id" });
+        store.createIndex("botId", "botId", { unique: false });
+      }
+      if (!db.objectStoreNames.contains("personas")) {
+        db.createObjectStore("personas", { keyPath: "id" });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  return dbPromise;
+}
+
+async function tx(storeName, mode, fn) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(storeName, mode);
+    const store = transaction.objectStore(storeName);
+    const request = fn(store);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+export function uid(prefix = "id") {
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+// --- SETTINGS ---
+export async function getSettings() {
+  const saved = await tx("settings", "readonly", (s) => s.get("global"));
+  return { ...DEFAULT_SETTINGS, ...(saved || {}) };
+}
+
+export async function saveSettings(settings) {
+  const payload = { ...DEFAULT_SETTINGS, ...settings, id: "global" };
+  await tx("settings", "readwrite", (s) => s.put(payload));
+  return payload;
+}
+
+// --- BOTS ---
+export async function getAllBots() {
+  const bots = await tx("bots", "readonly", (s) => s.getAll());
+  return bots.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+}
+
+export async function saveBot(bot) {
+  const now = Date.now();
+  const record = {
+    lore: [], // Reserved for Phase 2 (max 25 pieces)
+    modelSlug: "",
+    customInstruction: "",
+    avatar: "",
+    createdAt: now,
+    ...bot,
+    updatedAt: now,
+  };
+  await tx("bots", "readwrite", (s) => s.put(record));
+  return record;
+}
+
+export async function deleteBotAndChats(botId) {
+  await tx("bots", "readwrite", (s) => s.delete(botId));
+  const chats = await getChatsByBot(botId);
+  for (const chat of chats) {
+    await deleteChat(chat.id);
+  }
+}
+
+// --- CHATS ---
+export async function getChatsByBot(botId) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction("chats", "readonly");
+    const index = transaction.objectStore("chats").index("botId");
+    const req = index.getAll(botId);
+    req.onsuccess = () => {
+      const list = req.result || [];
+      list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+      resolve(list);
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function getAllChats() {
+  return tx("chats", "readonly", (s) => s.getAll());
+}
+
+export async function saveChat(chat) {
+  const now = Date.now();
+  const record = {
+    parentChatId: null,
+    summaryBlocks: [], // Reserved for Phase 4
+    archivedCount: 0,  // Reserved for Phase 4
+    settings: {
+      length: "medium",
+      difficulty: 2,
+      userInstruction: "",
+      modelSlug: "",
+      pinnedLoreIds: [],
+      disabledLoreIds: [],
+    },
+    createdAt: now,
+    ...chat,
+    updatedAt: now,
+  };
+  await tx("chats", "readwrite", (s) => s.put(record));
+  return record;
+}
+
+export async function deleteChat(chatId) {
+  await tx("chats", "readwrite", (s) => s.delete(chatId));
+}
+
+// --- PERSONAS ---
+export async function getAllPersonas() {
+  const list = await tx("personas", "readonly", (s) => s.getAll());
+  return list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+}
+
+export async function savePersona(persona) {
+  const record = {
+    createdAt: Date.now(),
+    ...persona,
+  };
+  await tx("personas", "readwrite", (s) => s.put(record));
+  return record;
+}
+
+export async function deletePersona(personaId) {
+  await tx("personas", "readwrite", (s) => s.delete(personaId));
+}
+
+// --- JSON EXPORT / IMPORT ---
+export async function exportDatabase(includeApiKey = false) {
+  const settings = await getSettings();
+  const exportedSettings = { ...settings };
+  if (!includeApiKey) exportedSettings.apiKey = "";
+  exportedSettings.gistToken = ""; // Never export or push GitHub PAT
+
+  return {
+    app: "MonolithRP",
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    settings: exportedSettings,
+    bots: await getAllBots(),
+    chats: await getAllChats(),
+    personas: await getAllPersonas(),
+  };
+}
+
+export async function importDatabase(jsonData) {
+  if (!jsonData || jsonData.app !== "MonolithRP") {
+    throw new Error("Invalid MonolithRP backup file.");
+  }
+
+  const currentSettings = await getSettings();
+  const mergedSettings = {
+    ...currentSettings,
+    ...(jsonData.settings || {}),
+    apiKey: jsonData.settings?.apiKey || currentSettings.apiKey,
+    gistToken: currentSettings.gistToken || "",
+    gistId: jsonData.settings?.gistId || currentSettings.gistId || "",
+  };
+  await saveSettings(mergedSettings);
+
+  for (const bot of jsonData.bots || []) {
+    await tx("bots", "readwrite", (s) => s.put(bot));
+  }
+  for (const chat of jsonData.chats || []) {
+    await tx("chats", "readwrite", (s) => s.put(chat));
+  }
+  for (const persona of jsonData.personas || []) {
+    await tx("personas", "readwrite", (s) => s.put(persona));
+  }
+}
+
+// --- OPTIONAL GITHUB GIST CLOUD SYNC ---
+export async function pushToGist(githubToken, existingGistId = "") {
+  if (!githubToken?.trim()) {
+    throw new Error("Enter a GitHub Personal Access Token (with 'gist' scope).");
+  }
+
+  const payload = await exportDatabase(false);
+  const body = {
+    description: "Monolith RP Cloud Backup",
+    public: false,
+    files: {
+      "monolith-rp-backup.json": {
+        content: JSON.stringify(payload, null, 2),
+      },
+    },
+  };
+
+  const isUpdate = Boolean(existingGistId?.trim());
+  const url = isUpdate
+    ? `https://api.github.com/gists/${existingGistId.trim()}`
+    : "https://api.github.com/gists";
+
+  const res = await fetch(url, {
+    method: isUpdate ? "PATCH" : "POST",
+    headers: {
+      "Authorization": `Bearer ${githubToken.trim()}`,
+      "Accept": "application/vnd.github+json",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+
+  if (!res.ok) {
+    throw new Error(`GitHub Gist Push Failed (HTTP ${res.status})`);
+  }
+
+  const data = await res.json();
+  return data.id;
+}
+
+export async function pullFromGist(githubToken, gistId) {
+  if (!githubToken?.trim() || !gistId?.trim()) {
+    throw new Error("Both GitHub Token and Gist ID are required to pull.");
+  }
+
+  const res = await fetch(`https://api.github.com/gists/${gistId.trim()}`, {
+    headers: {
+      "Authorization": `Bearer ${githubToken.trim()}`,
+      "Accept": "application/vnd.github+json",
+    },
+  });
+
+  if (!res.ok) {
+    throw new Error(`GitHub Gist Pull Failed (HTTP ${res.status})`);
+  }
+
+  const data = await res.json();
+  const fileContent = data.files?.["monolith-rp-backup.json"]?.content;
+  if (!fileContent) {
+    throw new Error("monolith-rp-backup.json not found inside that Gist.");
+  }
+
+  await importDatabase(JSON.parse(fileContent));
+}
