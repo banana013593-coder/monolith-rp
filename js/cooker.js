@@ -167,41 +167,6 @@ export function parseCookedBot(rawText) {
   };
 }
 
-  const rawLore = Array.isArray(parsed.lore) ? parsed.lore : [];
-  const normalizedLore = rawLore
-    .slice(0, MAX_LORE_PIECES)
-    .map((entry) => {
-      const type = normalizeLoreType(entry?.type);
-      const typeDef = LORE_TYPES.find((t) => t.key === type);
-      const keywords = Array.isArray(entry?.keywords)
-        ? entry.keywords.map((k) => String(k).trim()).filter(Boolean)
-        : typeof entry?.keywords === "string"
-        ? entry.keywords.split(",").map((k) => k.trim()).filter(Boolean)
-        : [];
-
-      return {
-        id: uid("lore"),
-        type,
-        name: String(entry?.name || "Untitled Lore").trim(),
-        keywords,
-        alwaysActive:
-          typeof entry?.alwaysActive === "boolean"
-            ? entry.alwaysActive
-            : Boolean(typeDef?.defaultAlways),
-        content: String(entry?.content || "").trim(),
-      };
-    })
-    .filter((item) => item.name && item.content);
-
-  return {
-    name: String(parsed.name || "Untitled Bot").trim(),
-    description: String(parsed.description || "").trim(),
-    greeting: String(parsed.greeting || "").trim(),
-    customInstruction: String(parsed.customInstruction || "").trim(),
-    lore: normalizedLore,
-  };
-}
-
 export async function cookBotWithAI({
   apiKey,
   model,
