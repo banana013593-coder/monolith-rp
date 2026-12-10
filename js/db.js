@@ -1,5 +1,5 @@
 const DB_NAME = "MonolithRP_DB";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 const DEFAULT_SETTINGS = {
   id: "global",
@@ -30,6 +30,9 @@ function openDB() {
       }
       if (!db.objectStoreNames.contains("personas")) {
         db.createObjectStore("personas", { keyPath: "id" });
+      }
+      if (!db.objectStoreNames.contains("gallery")) {
+        db.createObjectStore("gallery", { keyPath: "ownerKey" });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -91,13 +94,19 @@ export async function saveBot(bot) {
 }
 
 export async function deleteBotAndChats(botId) {
+  const bot = await tx("bots", "readonly", (s) => s.get(botId));
   await tx("bots", "readwrite", (s) => s.delete(botId));
+  await deleteGallery(`bot:${botId}`);
+  if (Array.isArray(bot?.lore)) {
+    for (const piece of bot.lore) {
+      if (piece?.id) await deleteGallery(`lore:${piece.id}`);
+    }
+  }
   const chats = await getChatsByBot(botId);
   for (const chat of chats) {
     await deleteChat(chat.id);
   }
 }
-
 // --- CHATS ---
 export async function getChatsByBot(botId) {
   const db = await openDB();
@@ -162,6 +171,7 @@ export async function savePersona(persona) {
 
 export async function deletePersona(personaId) {
   await tx("personas", "readwrite", (s) => s.delete(personaId));
+  await deleteGallery(`persona:${personaId}`);
 }
 
 // --- JSON EXPORT / IMPORT ---
@@ -271,4 +281,55 @@ export async function pullFromGist(githubToken, gistId) {
   }
 
   await importDatabase(JSON.parse(fileContent));
+}
+
+// --- REFERENCE IMAGE GALLERY (LOCAL ONLY — EXCLUDED FROM GIST) ---
+export async function getGallery(ownerKey) {
+  const rec = await tx("gallery", "readonly", (s) => s.get(ownerKey));
+  return rec || { ownerKey, images: [] };
+}
+
+export async function getAllGalleries() {
+  return tx("gallery", "readonly", (s) => s.getAll());
+}
+
+export async function saveGallery(ownerKey, images) {
+  if (!Array.isArray(images) || images.length === 0) {
+    await deleteGallery(ownerKey);
+    return { ownerKey, images: [] };
+  }
+  const record = {
+    ownerKey,
+    images,
+    updatedAt: Date.now(),
+  };
+  await tx("gallery", "readwrite", (s) => s.put(record));
+  return record;
+}
+
+export async function deleteGallery(ownerKey) {
+  await tx("gallery", "readwrite", (s) => s.delete(ownerKey));
+}
+
+export async function exportGalleryPack() {
+  return {
+    app: "MonolithRP_Gallery",
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    entries: await getAllGalleries(),
+  };
+}
+
+export async function importGalleryPack(jsonData) {
+  if (!jsonData || jsonData.app !== "MonolithRP_Gallery" || !Array.isArray(jsonData.entries)) {
+    throw new Error("Invalid MonolithRP Image Pack file.");
+  }
+  let count = 0;
+  for (const entry of jsonData.entries) {
+    if (entry?.ownerKey && Array.isArray(entry.images)) {
+      await tx("gallery", "readwrite", (s) => s.put(entry));
+      count += entry.images.length;
+    }
+  }
+  return count;
 }

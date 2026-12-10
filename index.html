@@ -70,6 +70,14 @@
           </div>
         </div>
         <div class="header-right">
+          <button id="btn-open-gallery" class="icon-btn gallery-header-btn hidden" title="Character Reference Images">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+              <circle cx="8.5" cy="8.5" r="1.5"></circle>
+              <polyline points="21 15 16 10 5 21"></polyline>
+            </svg>
+            <span id="gallery-badge" class="gallery-badge hidden">0</span>
+          </button>
           <button id="btn-edit-active-bot" class="icon-btn hidden" title="Edit Bot">✎</button>
           <button id="btn-toggle-right" class="icon-btn" title="Chat Settings">⚙</button>
         </div>
@@ -345,6 +353,19 @@
           </div>
           <small class="hint">Syncs bots, chats, lore, memory blocks, and personas across phone &amp; laptop.</small>
         </div>
+        <hr class="divider" />
+
+        <div class="control-group">
+          <label>Reference Image Pack (Local Transfer)</label>
+          <div class="btn-row">
+            <button type="button" id="btn-export-gallery" class="btn btn-secondary btn-sm">Export Images</button>
+            <label class="btn btn-secondary btn-sm">
+              Import Images
+              <input type="file" id="input-import-gallery" accept=".json,application/json" hidden />
+            </label>
+          </div>
+          <small class="hint">Reference images are kept out of GitHub Gist so cloud sync stays fast. Use this pack to copy images between laptop &amp; phone.</small>
+        </div>
       </div>
       <div class="modal-footer">
         <button class="btn btn-ghost modal-close" data-close="modal-settings">Cancel</button>
@@ -460,6 +481,57 @@
         <button type="button" id="btn-save-memory-blocks" class="btn btn-primary">Save Block Edits</button>
       </div>
     </div>
+  </div>
+
+  <!-- MODAL: SMART REFERENCE GALLERY -->
+  <div id="modal-gallery" class="modal hidden">
+    <div class="modal-card modal-xl">
+      <div class="modal-header">
+        <div>
+          <h3>Reference Gallery</h3>
+          <small id="gallery-modal-sub" class="hint" style="margin-top:2px;">Active characters in scene appear first. Tap any image to zoom.</small>
+        </div>
+        <button class="icon-btn modal-close" data-close="modal-gallery">✕</button>
+      </div>
+
+      <div class="modal-body gallery-modal-body">
+        <div class="gallery-controls-bar">
+          <label class="checkbox-row" style="margin-top:0; font-size:12px;">
+            <input type="checkbox" id="gallery-show-all-lore" />
+            <span>Show all lore entries (locations, monsters, items)</span>
+          </label>
+          <button type="button" id="btn-gallery-manage" class="btn btn-secondary btn-sm">Edit Labels / Delete</button>
+        </div>
+
+        <div id="gallery-tabs" class="gallery-tabs"></div>
+
+        <hr class="divider" style="margin:12px 0;" />
+
+        <div class="gallery-viewer-header">
+          <div>
+            <div id="gallery-selected-name" class="gallery-selected-name">Select a character</div>
+            <small id="gallery-selected-meta" class="hint" style="margin-top:0;"></small>
+          </div>
+          <label id="gallery-upload-label" class="btn btn-primary btn-sm">
+            + Upload Images
+            <input type="file" id="gallery-file-input" accept="image/*" multiple hidden />
+          </label>
+        </div>
+
+        <div id="gallery-grid" class="gallery-grid"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- FULLSCREEN IMAGE LIGHTBOX -->
+  <div id="gallery-lightbox" class="gallery-lightbox hidden">
+    <button type="button" id="lightbox-close" class="icon-btn lightbox-close" title="Close">✕</button>
+    <button type="button" id="lightbox-prev" class="icon-btn lightbox-nav lightbox-prev" title="Previous">◀</button>
+    <div class="lightbox-stage">
+      <img id="lightbox-img" src="" alt="" />
+      <div id="lightbox-caption" class="lightbox-caption"></div>
+    </div>
+    <button type="button" id="lightbox-next" class="icon-btn lightbox-nav lightbox-next" title="Next">▶</button>
   </div>
 
   <!-- TOAST NOTIFICATION -->

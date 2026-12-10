@@ -15,6 +15,9 @@ import {
   importDatabase,
   pushToGist, 
   pullFromGist,
+  deleteGallery,
+  exportGalleryPack,
+  importGalleryPack,
 } from "./db.js";
 
 import { buildMessagesPayload, streamCompletion, replacePlaceholders } from "./api.js";
@@ -26,6 +29,7 @@ import {
 } from "./lore.js";
 
 import { parseBotJson } from "./importer.js";
+import { initGallery, openGalleryModal, refreshGalleryBadge } from "./gallery.js";
 
 import {
   SUMMARY_TRIGGER_COUNT,
@@ -349,11 +353,13 @@ function renderHeaderAndRightBar() {
     $("active-bot-name").textContent = bot.name;
     $("active-chat-meta").textContent = chat ? chat.title : "No active chat";
     $("btn-edit-active-bot").classList.remove("hidden");
+    $("btn-open-gallery").classList.remove("hidden");
   } else {
     renderAvatarEl($("active-bot-avatar"), "", "?");
     $("active-bot-name").textContent = "No Bot Selected";
     $("active-chat-meta").textContent = "Create or select a bot to begin";
     $("btn-edit-active-bot").classList.add("hidden");
+    $("btn-open-gallery").classList.add("hidden");
   }
 
   $("active-persona-badge").textContent = persona ? persona.name : "Default (User)";
@@ -1050,6 +1056,39 @@ function bindEvents() {
   $("btn-stop").onclick = () => state.abortController?.abort();
   bindPhase2Events();
   bindPhase4Events();
+  initGallery({
+    getActiveBot,
+    getActiveChat,
+    getActivePersona,
+    showToast,
+  });
+
+  $("btn-open-gallery").onclick = () => openGalleryModal();
+
+  $("btn-export-gallery").onclick = async () => {
+    const pack = await exportGalleryPack();
+    const blob = new Blob([JSON.stringify(pack)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `monolith-rp-images-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast("Image pack exported");
+  };
+
+  $("input-import-gallery").onchange = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const count = await importGalleryPack(JSON.parse(await file.text()));
+      await refreshGalleryBadge();
+      showToast(`Imported ${count} reference image${count === 1 ? "" : "s"}`);
+    } catch (err) {
+      showToast(err.message || "Image pack import failed");
+    }
+    e.target.value = "";
+  };
 }
 
 // ===== PHASE 2: RIGHT SIDEBAR CONTROLS & LOREBOOK =====
@@ -1170,6 +1209,7 @@ function renderActiveLorePanel() {
     pill.addEventListener("click", () => toggleLoreOverride(piece.id, status));
     listEl.appendChild(pill);
   }
+  refreshGalleryBadge();
 }
 
 async function toggleLoreOverride(loreId, currentStatus) {
@@ -1410,6 +1450,7 @@ function bindPhase2Events() {
     if (!confirm("Delete this lore piece?")) return;
 
     bot.lore = (bot.lore || []).filter((p) => p.id !== state.editingLoreId);
+    await deleteGallery(`lore:${state.editingLoreId}`);
     await saveBot(bot);
     state.bots = await getAllBots();
     $("lore-editor-form").classList.add("hidden");
