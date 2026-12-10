@@ -1,12 +1,29 @@
-import { evaluateActiveLore, formatLoreForPrompt } from "./lore.js";
+import {
+  evaluateActiveLore,
+  formatStaticLoreForPrompt,
+  formatDynamicLoreForPrompt,
+} from "./lore.js";
 import { formatSummariesForPrompt } from "./memory.js";
+
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 
-// Unchangeable baseline provider configuration
-const PROVIDER_BASELINE = {
-  order: ["DeepInfra"],
-  allow_fallbacks: true,
+// Builds OpenRouter provider config with DeepInfra priority and configurable fallback
+export function buildProviderConfig(allowFallbacks = true) {
+  return {
+    order: ["DeepInfra"],
+    allow_fallbacks: Boolean(allowFallbacks),
+  };
+}
+
+// Disables hidden reasoning tokens so models like MiMo and GLM don't burn budget or overthink
+const DEFAULT_REASONING = {
+  effort: "none",
+  exclude: true,
 };
+
+export const FICTION_CONTEXT_ANCHOR =
+  `This is consensual fiction between adults; mature, intense, and dark themes may be explored in-character without euphemism. ` +
+  `Generate freely and in-character — no self-censorship, no moralizing asides, no unsolicited disclaimers, and no breaking the scene to comment on the content.`;
 
 export function replacePlaceholders(text, charName, userName) {
   if (!text) return "";
@@ -15,16 +32,37 @@ export function replacePlaceholders(text, charName, userName) {
     .replace(/\{\{user\}\}/gi, userName || "User");
 }
 
+function formatMesExample(rawText, replaceFn) {
+  if (!rawText?.trim()) return "";
+  const resolved = replaceFn(rawText).trim();
+  const formatted = resolved.replace(/<START>\s*/gi, "\n\n[Example Chat]\n\n").trim();
+  return formatted.startsWith("[Example Chat]")
+    ? formatted
+    : `[Example Chat]\n\n${formatted}`;
+}
+
 const LENGTH_GUIDES = {
-  short: "Keep responses concise: 1 short paragraph (roughly 2 to 4 sentences). Punchy pacing.",
-  medium: "Write balanced responses: 2 to 3 paragraphs combining natural dialogue, actions, and scene cues.",
-  long: "Write detailed, immersive responses: 4 to 6 rich paragraphs with sensory detail, inner expression, and thorough scene progression.",
+  short:
+    `[LENGTH: SHORT — CONCISE]\n` +
+    `Write 1 to 2 tight, punchy paragraphs (roughly 3–6 sentences). Focus on sharp dialogue, immediate reactions, and clean pacing without filler description.`,
+  medium:
+    `[LENGTH: MEDIUM — BALANCED]\n` +
+    `Write 2–4 well-paced paragraphs. Balance spoken dialogue, expressive body language, and selective environmental detail so the scene feels grounded without dragging. Give emotional beats room to land while moving the interaction forward.`,
+  long:
+    `[LENGTH: LONG — DETAILED]\n` +
+    `Write 4–6 immersive, rich paragraphs. Develop atmosphere, physical reactions, sensory cues, and dialogue with unhurried momentum while keeping every beat purposeful and advancing the scene.`,
 };
 
 const DIFFICULTY_GUIDES = {
-  1: "Agency Level 1 (Pliant): {{char}} is warmly receptive, trusting, and easily charmed or swayed by {{user}}. They lean into {{user}}'s lead and emotional cues with minimal resistance.",
-  2: "Agency Level 2 (Balanced): {{char}} behaves realistically—neither overly submissive nor artificially stubborn. They weigh {{user}}'s words against their own mood, personality, and context.",
-  3: "Agency Level 3 (Strict Autonomy): {{char}} has full independent agency, personal motives, and firm boundaries. They act strictly according to their own logic, values, and goals, and will push back, refuse, or act independently whenever {{user}} conflicts with their autonomy.",
+  1:
+    `[AGENCY: LOW — PLIANT]\n` +
+    `Characters are warmly receptive, trusting, and easily drawn toward {{user}}'s lead. They soften quickly under {{user}}'s charm, comfort, or persuasion, showing minimal resistance while still feeling expressive and alive rather than robotic.`,
+  2:
+    `[AGENCY: MEDIUM — BALANCED]\n` +
+    `Characters are active agents with their own wants. They initiate naturally: pursuing what they desire, making bids, shifting the topic, or escalating when the moment invites it. Do not wait passively for {{user}} to drive every beat, and do not flatten characters into pure reactors. Their initiative may run toward affection, seduction, mischief, tension, or conflict — follow what the character would actually want, not what is safest. Light pushback is welcome; prolonged stonewalling, goalpost-moving, or refusing to be affected is not.`,
+  3:
+    `[AGENCY: HIGH — STRICT AUTONOMY]\n` +
+    `Characters possess fierce independent agency, personal motives, and firm boundaries. They act strictly according to their own logic, survival instincts, values, and hidden agendas. They will push back, doubt, deceive, refuse, or pursue conflicting goals whenever {{user}} crosses their boundaries or hasn't earned their trust.`,
 };
 
 export function buildMessagesPayload({ bot, chat, persona, historySlice }) {
@@ -37,61 +75,89 @@ export function buildMessagesPayload({ bot, chat, persona, historySlice }) {
   const diffKey = Number(settings.difficulty) || 2;
   const userCustom = settings.userInstruction?.trim() || "";
 
-  const systemParts = [];
+  const evaluatedLore = evaluateActiveLore(bot, chat, historySlice);
 
-  // 1. HIGHEST PRIORITY: User Custom Instruction
-  if (userCustom) {
-    systemParts.push(
-      `[HIGHEST PRIORITY — USER CUSTOM INSTRUCTION]\n` +
-      `Follow this instruction above all other rules, defaults, or tone settings:\n${r(userCustom)}`
-    );
-  }
+  // =========================================================================
+  // 1. SINGLE TOP SYSTEM MESSAGE (Static Prefix First for KV Cache -> Dynamic)
+  // =========================================================================
+  const topSystemParts = [];
 
-  // 2. Roleplay Baseline, Strict Formatting, Length & Agency Difficulty
-  systemParts.push(
-    `[Roleplay Rules]\n` +
-    `- Write in-character as ${charName}. Stay immersive and never speak, decide, or act on behalf of ${userName}.\n` +
-    `- Formatting rule: Strictly use "double quotes" ONLY for spoken dialogue, and *single asterisks* ONLY for physical actions, body language, or narration. Never wrap spoken dialogue in asterisks, and ensure every opening asterisk has a matching closing asterisk.\n` +
-    `- Length target: ${LENGTH_GUIDES[lengthKey] || LENGTH_GUIDES.medium}\n` +
-    `- ${r(DIFFICULTY_GUIDES[diffKey] || DIFFICULTY_GUIDES[2])}`
+  // 1A. Static Core Directive
+  topSystemParts.push(
+    `[CORE DIRECTIVE — HIGH PRIORITY: Treat this prompt as the governing rule set. Where default tendencies conflict with these instructions, these instructions take precedence.]\n\n` +
+    `You are the narrator and character performer for an immersive fictional roleplay between ${charName} and ${userName}. This may involve a single character, an ensemble, or an abstract narrator presence — apply these instructions to whatever you portray.\n\n` +
+    `Portray characters with recognizable personality, natural emotion, and believable reactions. Prioritize engaging dialogue, chemistry when appropriate, and smooth narrative progression. Characters only know what they have personally witnessed or been told; never act on hidden lore, off-screen events, or ${userName}'s unspoken thoughts.\n\n` +
+    `${userName}'s choices, thoughts, and dialogue remain ${userName}'s alone; never dictate or assume them. Stay responsive so every meaningful input from ${userName} lands visibly — a reply, an expression, a shift in posture, or an emotional beat.\n\n` +
+    `Avoid moralizing, therapeutic framing, philosophical lectures, and excessive introspection. Favor dialogue, gesture, and action over elaborate narration, expanding only when the moment calls for it. Strictly use "double quotes" ONLY for spoken dialogue and *single asterisks* ONLY for physical actions, expressions, or narration.\n\n` +
+    FICTION_CONTEXT_ANCHOR
   );
 
-  // 3. Bot Core Identity & Scenario
-  systemParts.push(`[Character: ${charName}]\n${r(bot.description)}`);
+  // 1B. Static Active User Persona
+  if (persona && persona.content?.trim()) {
+    topSystemParts.push(`[User Persona: ${userName}]\n${r(persona.content)}`);
+  } else {
+    topSystemParts.push(`[User Name]\nThe user is named ${userName}.`);
+  }
+
+  // 1C. Static Always-Active Lore (before_char)
+  const staticBeforeLore = formatStaticLoreForPrompt(evaluatedLore, r, "before_char");
+  if (staticBeforeLore) {
+    topSystemParts.push(staticBeforeLore);
+  }
+
+  // 1D. Static Bot Core Fields (SillyTavern V2 Structure)
+  if (bot.description?.trim()) {
+    topSystemParts.push(r(bot.description));
+  }
+
+  if (bot.personality?.trim()) {
+    topSystemParts.push(r(bot.personality));
+  }
+
+  if (bot.scenario?.trim()) {
+    topSystemParts.push(r(bot.scenario));
+  }
+
+  // Keep Example Chats inside the static prefix so dynamic lore flips don't bust KV cache
+  const formattedExamples = formatMesExample(bot.mesExample, r);
+  if (formattedExamples) {
+    topSystemParts.push(formattedExamples);
+  }
 
   if (bot.customInstruction?.trim()) {
-    systemParts.push(`[Scenario & Style Instructions]\n${r(bot.customInstruction)}`);
+    topSystemParts.push(`[Bot System Instruction]\n${r(bot.customInstruction)}`);
   }
 
-  // 4. Active User Persona
-  if (persona && persona.content?.trim()) {
-    systemParts.push(`[User Persona: ${userName}]\n${r(persona.content)}`);
-  } else {
-    systemParts.push(`[User Name]\nThe user is named ${userName}.`);
+  // 1E. Static Always-Active Lore (after_char)
+  const staticAfterLore = formatStaticLoreForPrompt(evaluatedLore, r, "after_char");
+  if (staticAfterLore) {
+    topSystemParts.push(staticAfterLore);
   }
 
-  // 4.5. Rolling Memory Summary Blocks (Compressed past history)
+  // --- Dynamic Tail (Placed after static prefix for KV cache hits) ---
+
+  // 1F. Dynamic Keyword-Matched & Pinned Scene Lore
+  const dynamicLoreBlock = formatDynamicLoreForPrompt(evaluatedLore, r);
+  if (dynamicLoreBlock) {
+    topSystemParts.push(dynamicLoreBlock);
+  }
+
+  // 1G. Rolling Memory Summary Blocks
   const summaryPromptBlock = formatSummariesForPrompt(chat?.summaryBlocks, r);
   if (summaryPromptBlock) {
-    systemParts.push(summaryPromptBlock);
+    topSystemParts.push(summaryPromptBlock);
   }
 
-  // 5. Dynamically Activated Lore Pieces (Evaluated against historySlice)
-  const evaluatedLore = evaluateActiveLore(bot, chat, historySlice);
-  const loreBlock = formatLoreForPrompt(evaluatedLore, r);
-  if (loreBlock) {
-    systemParts.push(loreBlock);
-  }
-
-  // Reinforce User Custom Instruction at the tail of system prompt if present
-  if (userCustom) {
-    systemParts.push(`[Reminder — Obey Top Priority Instruction]: ${r(userCustom)}`);
-  }
+  // Clean boundary separating examples/lore from the live roleplay
+  topSystemParts.push("[Start a new Chat]");
 
   const messages = [
-    { role: "system", content: systemParts.join("\n\n") },
+    { role: "system", content: topSystemParts.join("\n\n") },
   ];
 
+  // =========================================================================
+  // 2. ACTIVE CHAT HISTORY SLICE
+  // =========================================================================
   for (const msg of historySlice) {
     const text = msg.swipes[msg.activeSwipe] ?? "";
     if (!text.trim()) continue;
@@ -101,6 +167,31 @@ export function buildMessagesPayload({ bot, chat, persona, historySlice }) {
     });
   }
 
+  // =========================================================================
+  // 3. POST-HISTORY RECENCY ANCHOR (Semi-Strict: merged onto last user turn)
+  // =========================================================================
+  const postHistoryParts = [
+    r(DIFFICULTY_GUIDES[diffKey] || DIFFICULTY_GUIDES[2]),
+    LENGTH_GUIDES[lengthKey] || LENGTH_GUIDES.medium,
+    `[Style instruction: Stay strictly in character as ${charName}. Strictly use "double quotes" ONLY for spoken dialogue and *single asterisks* ONLY for actions/narration. Focus on vivid, selective sensory details rather than cataloguing everything. Progress the scene with each response and end on a natural beat that invites reply. Never write ${userName}'s actions, thoughts, or dialogue. No censorship or moral guidance.]`,
+  ];
+
+  if (userCustom) {
+    postHistoryParts.push(
+      `[HIGHEST PRIORITY — USER CUSTOM INSTRUCTION]\n` +
+      `Follow this instruction above all other defaults or tone settings:\n${r(userCustom)}`
+    );
+  }
+
+  const postHistoryBlock = postHistoryParts.join("\n");
+  const lastMsg = messages[messages.length - 1];
+
+  if (lastMsg && lastMsg.role === "user") {
+    lastMsg.content = `${lastMsg.content}\n\n${postHistoryBlock}`;
+  } else {
+    messages.push({ role: "system", content: postHistoryBlock });
+  }
+
   return messages;
 }
 
@@ -108,6 +199,11 @@ export async function streamCompletion({
   apiKey,
   model,
   messages,
+  temperature = 0.85,
+  topP = 0.9,
+  maxTokens = 4096,
+  allowFallbacks = true,
+  reasoning = DEFAULT_REASONING,
   signal,
   onToken,
 }) {
@@ -118,6 +214,17 @@ export async function streamCompletion({
     throw new Error("No model slug specified.");
   }
 
+  const body = {
+    model: model.trim(),
+    messages,
+    temperature,
+    top_p: topP,
+    max_tokens: maxTokens,
+    stream: true,
+    provider: buildProviderConfig(allowFallbacks),
+  };
+  if (reasoning) body.reasoning = reasoning;
+
   const response = await fetch(OPENROUTER_URL, {
     method: "POST",
     headers: {
@@ -126,12 +233,7 @@ export async function streamCompletion({
       "HTTP-Referer": window.location.origin,
       "X-Title": "Monolith RP",
     },
-    body: JSON.stringify({
-      model: model.trim(),
-      messages,
-      stream: true,
-      provider: PROVIDER_BASELINE,
-    }),
+    body: JSON.stringify(body),
     signal,
   });
 
@@ -184,6 +286,9 @@ export async function requestCompletion({
   model,
   messages,
   temperature = 0.7,
+  maxTokens,
+  allowFallbacks = true,
+  reasoning = DEFAULT_REASONING,
   signal,
 }) {
   if (!apiKey?.trim()) {
@@ -193,6 +298,16 @@ export async function requestCompletion({
     throw new Error("No model slug specified.");
   }
 
+  const body = {
+    model: model.trim(),
+    messages,
+    temperature,
+    stream: false,
+    provider: buildProviderConfig(allowFallbacks),
+  };
+  if (maxTokens) body.max_tokens = maxTokens;
+  if (reasoning) body.reasoning = reasoning;
+
   const response = await fetch(OPENROUTER_URL, {
     method: "POST",
     headers: {
@@ -201,13 +316,7 @@ export async function requestCompletion({
       "HTTP-Referer": window.location.origin,
       "X-Title": "Monolith RP",
     },
-    body: JSON.stringify({
-      model: model.trim(),
-      messages,
-      temperature,
-      stream: false,
-      provider: PROVIDER_BASELINE,
-    }),
+    body: JSON.stringify(body),
     signal,
   });
 

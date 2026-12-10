@@ -56,6 +56,7 @@ export async function summarizeMessageBatch({
   botName,
   userName,
   messagesBatch,
+  allowFallbacks = true,
 }) {
   const transcript = formatTranscript(messagesBatch, botName, userName);
 
@@ -63,13 +64,14 @@ export async function summarizeMessageBatch({
     {
       role: "system",
       content:
-        `You are a precise roleplay memory archivist. Summarize the following roleplay excerpt between ${botName} and ${userName} into one dense, chronological narrative paragraph (150–250 words).\n` +
-        `Preserve: key actions, decisions, emotional shifts, promises, revealed secrets, location changes, and items acquired.\n` +
-        `Omit: filler prose, repetitive dialogue, and meta commentary. Write in past tense, third-person objective style.`,
+        `You are a neutral, objective fictional narrative archivist summarizing a private creative roleplay excerpt (which may include horror, thriller, combat, or dark fantasy themes) between ${botName} and ${userName}.\n` +
+        `Summarize the excerpt into one dense, chronological narrative paragraph (150–250 words).\n` +
+        `Preserve: key actions, injuries, decisions, emotional shifts, promises, revealed secrets, location changes, and items acquired.\n` +
+        `Omit: filler prose, repetitive dialogue, commentary, or disclaimers. Write in past tense, third-person objective style.`,
     },
     {
       role: "user",
-      content: `Summarize this roleplay segment:\n\n${transcript}`,
+      content: `Summarize this fictional roleplay segment:\n\n${transcript}`,
     },
   ];
 
@@ -78,6 +80,7 @@ export async function summarizeMessageBatch({
     model,
     messages,
     temperature: 0.3,
+    allowFallbacks,
   });
 
   return cleanSummaryText(summary);
@@ -90,13 +93,14 @@ export async function mergeTwoSummaryBlocks({
   userName,
   blockA,
   blockB,
+  allowFallbacks = true,
 }) {
   const messages = [
     {
       role: "system",
       content:
-        `You are a precise roleplay memory archivist. Merge two consecutive chronological memory blocks for a roleplay between ${botName} and ${userName} into a single cohesive summary block (200–300 words).\n` +
-        `Keep all major plot points, character developments, promises, locations, and key items from both blocks in chronological order without redundancy.`,
+        `You are a neutral fictional narrative archivist. Merge two consecutive chronological memory blocks for a fictional roleplay between ${botName} and ${userName} into a single cohesive summary block (200–300 words).\n` +
+        `Keep all major plot points, character developments, injuries, promises, locations, and key items from both blocks in chronological order without redundancy or commentary.`,
     },
     {
       role: "user",
@@ -112,6 +116,7 @@ export async function mergeTwoSummaryBlocks({
     model,
     messages,
     temperature: 0.3,
+    allowFallbacks,
   });
 
   return cleanSummaryText(merged);
@@ -172,6 +177,7 @@ export async function processRollingMemory({
           userName,
           blockA: b1,
           blockB: b2,
+          allowFallbacks: settings.allowFallbacks !== false,
         });
         compressed.push({
           id: uid("sum"),
@@ -200,6 +206,7 @@ export async function processRollingMemory({
       botName: charName,
       userName,
       messagesBatch: batch,
+      allowFallbacks: settings.allowFallbacks !== false,
     });
 
     chat.summaryBlocks.push({

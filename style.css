@@ -958,115 +958,13 @@ select:focus {
   margin-top: 4px;
 }
 
-/* ===== PHASE 3: BOT COOKER ===== */
-.file-chip-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 8px;
-}
-
-.file-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  background: var(--surface-elevated);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 4px 8px;
-  font-size: 12px;
-  color: var(--text);
-}
-
-.file-chip small {
-  color: var(--text-muted);
-}
-
-.file-chip button {
-  background: none;
-  border: none;
-  color: var(--text-muted);
-  cursor: pointer;
-  font-size: 12px;
-  padding: 0 2px;
-}
-
-.file-chip button:hover {
-  color: var(--text);
-}
-
-.cooker-loading {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 14px;
-  border-radius: 8px;
-  background: #1a1316;
-  border: 1px solid var(--accent);
-  margin-top: 6px;
-}
-
-.spinner {
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  border: 2px solid var(--border);
-  border-top-color: var(--accent);
-  animation: spin 0.8s linear infinite;
-  flex-shrink: 0;
-}
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}
-
-.cooked-lore-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.cooked-lore-item {
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 10px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.cooked-lore-row {
-  display: grid;
-  grid-template-columns: 130px 1fr auto;
-  gap: 8px;
-  align-items: center;
-}
-
-@media (max-width: 600px) {
-  .cooked-lore-row {
-    grid-template-columns: 1fr auto;
-  }
-  .cooked-lore-row select {
-    grid-column: 1 / -1;
-  }
-}
-
-.cooked-lore-meta {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.cooked-lore-meta input[type="text"] {
-  flex: 1;
-  min-width: 180px;
-  padding: 6px 9px;
-  font-size: 12px;
-}
-
 /* ===== PHASE 4: ROLLING MEMORY DIVIDER & BLOCKS ===== */
+.memory-blocks-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 .memory-divider {
   width: 100%;
   max-width: 740px;

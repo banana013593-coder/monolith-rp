@@ -21,12 +21,11 @@ import { buildMessagesPayload, streamCompletion, replacePlaceholders } from "./a
 
 import {
   LORE_TYPES,
-  MAX_LORE_PIECES,
   getLoreTypeLabel,
   evaluateActiveLore,
 } from "./lore.js";
 
-import { cookBotWithAI } from "./cooker.js";
+import { parseBotJson } from "./importer.js";
 
 import {
   SUMMARY_TRIGGER_COUNT,
@@ -51,11 +50,6 @@ const state = {
   pendingBotAvatar: "",
   loreFilter: "all",
   editingLoreId: null,
-  cookerAvatar: "",
-  cookerFiles: [],
-  cookedLoreDraft: [],
-  cookerAbort: null,
-  isCooking: false,
   isSummarizing: false,
 };
 
@@ -192,9 +186,11 @@ function renderBotList() {
   const list = $("bot-list");
   list.innerHTML = "";
   if (state.bots.length === 0) {
-    list.innerHTML = `<div class="hint" style="padding:12px;">No bots yet. Click "+ Create Bot" above.</div>`;
+    list.innerHTML = `<div class="hint" style="padding:12px;">No bots yet. Import a V2 JSON or click "+ Create Bot" above.</div>`;
     return;
   }
+
+  const userName = getActivePersona()?.name || "User";
 
   for (const bot of state.bots) {
     const card = document.createElement("div");
@@ -204,11 +200,17 @@ function renderBotList() {
     avatar.className = "avatar avatar-md";
     renderAvatarEl(avatar, bot.avatar, bot.name);
 
+    const rawPreview = bot.description || bot.scenario || bot.personality || "";
+    const resolvedPreview = replacePlaceholders(rawPreview, bot.name, userName)
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 60);
+
     const info = document.createElement("div");
     info.className = "list-card-info";
     info.innerHTML = `
       <div class="list-card-title">${escapeHtml(bot.name)}</div>
-      <div class="list-card-sub">${escapeHtml(bot.description.slice(0, 55))}</div>
+      <div class="list-card-sub">${escapeHtml(resolvedPreview)}</div>
     `;
 
     card.append(avatar, info);
@@ -580,7 +582,7 @@ async function branchFromMessage(msgIndex) {
     messages: sliced,
     settings: JSON.parse(JSON.stringify(chat.settings)),
     summaryBlocks: JSON.parse(JSON.stringify(chat.summaryBlocks || [])),
-    archivedCount: chat.archivedCount || 0,
+    archivedCount: Math.min(chat.archivedCount || 0, sliced.length),
   });
 
   state.chats = await getChatsByBot(chat.botId);
@@ -618,6 +620,7 @@ async function deleteSingleMessage(msgIndex) {
 chat.archivedCount = getSafeArchivedCount(chat);
   await saveChat(chat);
   renderChatList();
+  renderHeaderAndRightBar();
   renderChatFeed();
 }
 
@@ -628,6 +631,13 @@ function resolveActiveModel(bot, chat) {
     bot?.modelSlug?.trim() ||
     state.settings.chatModel?.trim()
   );
+}
+
+function resolveAllowFallbacks(chat) {
+  const mode = chat?.settings?.fallbackMode || "inherit";
+  if (mode === "on") return true;
+  if (mode === "off") return false;
+  return state.settings?.allowFallbacks !== false;
 }
 
 async function sendUserMessage() {
@@ -705,6 +715,7 @@ async function runStreamForMessage(bot, chat, targetMsg, historySlice) {
       apiKey: state.settings.apiKey,
       model,
       messages: payloadMessages,
+      allowFallbacks: resolveAllowFallbacks(chat),
       signal: state.abortController.signal,
       onToken: (_delta, fullText) => {
         targetMsg.swipes[targetMsg.activeSwipe] = fullText;
@@ -752,7 +763,10 @@ function openBotModal(bot = null) {
   $("bot-name").value = bot?.name || "";
   $("bot-model-override").value = bot?.modelSlug || "";
   $("bot-description").value = bot?.description || "";
+  $("bot-personality").value = bot?.personality || "";
+  $("bot-scenario").value = bot?.scenario || "";
   $("bot-greeting").value = bot?.greeting || "";
+  $("bot-mes-example").value = bot?.mesExample || "";
   $("bot-custom-inst").value = bot?.customInstruction || "";
   state.pendingBotAvatar = bot?.avatar || "";
   renderAvatarEl($("bot-avatar-preview"), state.pendingBotAvatar, bot?.name || "?");
@@ -774,6 +788,9 @@ function openSettingsModal() {
   $("setting-api-key").value = state.settings.apiKey || "";
   $("setting-chat-model").value = state.settings.chatModel || "";
   $("setting-summary-model").value = state.settings.summaryModel || "";
+  $("setting-allow-fallbacks").checked = state.settings.allowFallbacks !== false;
+  $("setting-gist-token").value = state.settings.gistToken || "";
+  $("setting-gist-id").value = state.settings.gistId || "";
   $("modal-settings").classList.remove("hidden");
 }
 
@@ -819,6 +836,22 @@ function bindEvents() {
   });
 
   // Bot CRUD
+  $("input-import-bot").onchange = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const parsedBot = parseBotJson(await file.text());
+      const saved = await saveBot(parsedBot);
+      state.bots = await getAllBots();
+      await selectBot(saved.id);
+      closeMobileDrawers();
+      showToast(`Imported "${saved.name}" (${saved.lore.length} lore entries)`);
+    } catch (err) {
+      showToast(err.message || "Failed to import bot JSON");
+    }
+    e.target.value = "";
+  };
+
   $("btn-new-bot").onclick = () => openBotModal(null);
   $("btn-edit-active-bot").onclick = () => {
     const bot = getActiveBot();
@@ -860,7 +893,10 @@ function bindEvents() {
       avatar: state.pendingBotAvatar,
       modelSlug: $("bot-model-override").value.trim(),
       description,
+      personality: $("bot-personality").value.trim(),
+      scenario: $("bot-scenario").value.trim(),
       greeting: $("bot-greeting").value.trim(),
+      mesExample: $("bot-mes-example").value.trim(),
       customInstruction: $("bot-custom-inst").value.trim(),
     });
 
@@ -943,8 +979,12 @@ function bindEvents() {
       apiKey: $("setting-api-key").value.trim(),
       chatModel: $("setting-chat-model").value.trim(),
       summaryModel: $("setting-summary-model").value.trim(),
+      allowFallbacks: $("setting-allow-fallbacks").checked,
+      gistToken: $("setting-gist-token").value.trim(),
+      gistId: $("setting-gist-id").value.trim(),
     });
     $("modal-settings").classList.add("hidden");
+    renderRightSidebarControls();
     showToast("Settings saved");
   };
 
@@ -1009,7 +1049,6 @@ function bindEvents() {
   $("btn-send").onclick = sendUserMessage;
   $("btn-stop").onclick = () => state.abortController?.abort();
   bindPhase2Events();
-  bindPhase3Events();
   bindPhase4Events();
 }
 
@@ -1029,6 +1068,7 @@ function ensureChatSettings(chat) {
   chat.settings.modelSlug ??= "";
   chat.settings.pinnedLoreIds ??= [];
   chat.settings.disabledLoreIds ??= [];
+  chat.settings.fallbackMode ??= "inherit";
   return chat.settings;
 }
 
@@ -1036,6 +1076,17 @@ function renderRightSidebarControls() {
   const chat = getActiveChat();
   const hasChat = Boolean(chat);
   const settings = chat ? ensureChatSettings(chat) : null;
+
+  // Provider Fallback buttons & live status hint
+  const fbMode = hasChat ? settings.fallbackMode : "inherit";
+  document.querySelectorAll("#fallback-selector .seg-btn").forEach((btn) => {
+    btn.disabled = !hasChat;
+    btn.classList.toggle("active", hasChat && btn.dataset.fallback === fbMode);
+  });
+  const effectiveFallback = resolveAllowFallbacks(chat);
+  $("provider-status-hint").textContent = effectiveFallback
+    ? "Provider: DeepInfra (Fallbacks ON)"
+    : "Provider: DeepInfra Only (Strict · Fallbacks OFF)";
 
   // Length buttons
   document.querySelectorAll("#length-selector .seg-btn").forEach((btn) => {
@@ -1060,8 +1111,7 @@ function renderRightSidebarControls() {
 
   $("btn-manage-lore").disabled = !getActiveBot();
   renderActiveLorePanel();
-  $("setting-gist-token").value = state.settings.gistToken || "";
-$("setting-gist-id").value = state.settings.gistId || "";
+  renderMemoryStatus();
 }
 
 function renderActiveLorePanel() {
@@ -1078,10 +1128,10 @@ function renderActiveLorePanel() {
 
   const evaluated = evaluateActiveLore(bot, chat, getActiveHistorySlice(chat));
   const activeCount = evaluated.filter((e) => e.active).length;
-  countEl.textContent = `${activeCount} active / ${evaluated.length} total (max ${MAX_LORE_PIECES})`;
+  countEl.textContent = `${activeCount} active / ${evaluated.length} total`;
 
   if (evaluated.length === 0) {
-    listEl.innerHTML = `<div class="hint">No lore pieces yet. Click "Manage" to add up to 25.</div>`;
+    listEl.innerHTML = `<div class="hint">No lore pieces yet. Click "Manage" to add entries or import a V2 JSON card.</div>`;
     return;
   }
 
@@ -1174,8 +1224,8 @@ function renderLoreModalList() {
   if (!bot) return;
   const lore = bot.lore || [];
 
-  $("modal-lore-quota").textContent = `${lore.length} / ${MAX_LORE_PIECES} pieces`;
-  $("btn-add-lore").disabled = lore.length >= MAX_LORE_PIECES;
+  $("modal-lore-quota").textContent = `${lore.length} piece${lore.length === 1 ? "" : "s"}`;
+  $("btn-add-lore").disabled = false;
 
   const filtered =
     state.loreFilter === "all"
@@ -1229,6 +1279,18 @@ function openLoreEditorForm(piece = null) {
 }
 
 function bindPhase2Events() {
+
+  // Provider Fallback segmented control
+  document.querySelectorAll("#fallback-selector .seg-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const chat = getActiveChat();
+      if (!chat) return;
+      ensureChatSettings(chat).fallbackMode = btn.dataset.fallback;
+      await saveChat(chat);
+      renderRightSidebarControls();
+    });
+  });
+
   // Length segmented control
   document.querySelectorAll("#length-selector .seg-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -1275,13 +1337,8 @@ function bindPhase2Events() {
   });
 
   $("btn-add-lore").onclick = () => {
-    const bot = getActiveBot();
-    if (!bot) return;
-    if ((bot.lore || []).length >= MAX_LORE_PIECES) {
-      showToast(`Maximum ${MAX_LORE_PIECES} lore pieces reached`);
-      return;
-    }
-    openLoreEditorForm(null);
+  if (!getActiveBot()) return;
+  openLoreEditorForm(null);
   };
 
   // Auto-set defaultAlways when changing type for a NEW lore piece
@@ -1313,7 +1370,16 @@ function bindPhase2Events() {
       .map((k) => k.trim())
       .filter(Boolean);
 
+    const existingEntry = state.editingLoreId
+      ? bot.lore.find((p) => p.id === state.editingLoreId)
+      : null;
+
     const entry = {
+      secondaryKeywords: [],
+      selective: false,
+      insertionOrder: 200,
+      position: "after_char",
+      ...(existingEntry || {}),
       id: state.editingLoreId || uid("lore"),
       type: $("lore-type").value,
       name,
@@ -1326,10 +1392,6 @@ function bindPhase2Events() {
     if (idx >= 0) {
       bot.lore[idx] = entry;
     } else {
-      if (bot.lore.length >= MAX_LORE_PIECES) {
-        showToast(`Maximum ${MAX_LORE_PIECES} lore pieces reached`);
-        return;
-      }
       bot.lore.push(entry);
     }
 
@@ -1355,321 +1417,6 @@ function bindPhase2Events() {
     renderLoreModalList();
     renderActiveLorePanel();
     showToast("Lore piece deleted");
-  };
-}
-
-// ===== PHASE 3: AI BOT COOKER =====
-
-function openCookerModal() {
-  state.cookerAvatar = "";
-  state.cookerFiles = [];
-  state.cookedLoreDraft = [];
-
-  $("cooker-model-slug").value = state.settings.chatModel || "";
-  $("cooker-premise").value = "";
-  $("cooker-raw-paste").value = "";
-  renderAvatarEl($("cooker-avatar-preview"), "", "?");
-  renderCookerFileChips();
-
-  showCookerStep("input");
-  setCookerLoading(false);
-  $("modal-cooker").classList.remove("hidden");
-  $("cooker-premise").focus();
-}
-
-function closeCookerModal() {
-  if (state.isCooking && state.cookerAbort) {
-    state.cookerAbort.abort();
-  }
-  setCookerLoading(false);
-  $("modal-cooker").classList.add("hidden");
-}
-
-function showCookerStep(step) {
-  const isReview = step === "review";
-  $("cooker-step-input").classList.toggle("hidden", isReview);
-  $("cooker-footer-input").classList.toggle("hidden", isReview);
-  $("cooker-step-review").classList.toggle("hidden", !isReview);
-  $("cooker-footer-review").classList.toggle("hidden", !isReview);
-
-  $("cooker-modal-title").textContent = isReview
-    ? "✦ Review Cooked Bot"
-    : "✦ Bot Cooker";
-  $("cooker-modal-sub").textContent = isReview
-    ? "Tweak any generated details or lore pieces before saving."
-    : "Provide a premise & wiki files — let the LLM build the bot and lorebook.";
-}
-
-function setCookerLoading(loading) {
-  state.isCooking = loading;
-  $("cooker-loading").classList.toggle("hidden", !loading);
-  $("btn-cooker-run").disabled = loading;
-  $("btn-cooker-run").textContent = loading ? "Cooking..." : "✦ Cook Bot";
-  $("cooker-premise").disabled = loading;
-  $("cooker-raw-paste").disabled = loading;
-  $("cooker-model-slug").disabled = loading;
-}
-
-function renderCookerFileChips() {
-  const container = $("cooker-file-chips");
-  container.innerHTML = "";
-  for (const doc of state.cookerFiles) {
-    const chip = document.createElement("span");
-    chip.className = "file-chip";
-    const kb = Math.max(1, Math.round(doc.text.length / 1024));
-    chip.innerHTML = `
-      <span>${escapeHtml(doc.name)}</span>
-      <small>(~${kb} KB)</small>
-    `;
-    const rmBtn = document.createElement("button");
-    rmBtn.type = "button";
-    rmBtn.textContent = "✕";
-    rmBtn.title = "Remove file";
-    rmBtn.onclick = () => {
-      state.cookerFiles = state.cookerFiles.filter((f) => f.id !== doc.id);
-      renderCookerFileChips();
-    };
-    chip.appendChild(rmBtn);
-    container.appendChild(chip);
-  }
-}
-
-function renderCookedLoreDraft() {
-  const list = $("cooked-lore-list");
-  const countEl = $("cooked-lore-count");
-  countEl.textContent = `${state.cookedLoreDraft.length} / ${MAX_LORE_PIECES} pieces`;
-  $("btn-cooked-add-lore").disabled = state.cookedLoreDraft.length >= MAX_LORE_PIECES;
-
-  list.innerHTML = "";
-  if (state.cookedLoreDraft.length === 0) {
-    list.innerHTML = `<div class="hint">No lore pieces generated. Click "+ Add Piece" if you want to add one manually.</div>`;
-    return;
-  }
-
-  state.cookedLoreDraft.forEach((piece, idx) => {
-    const card = document.createElement("div");
-    card.className = "cooked-lore-item";
-
-    // Row 1: Type + Name + Remove
-    const row1 = document.createElement("div");
-    row1.className = "cooked-lore-row";
-
-    const select = document.createElement("select");
-    for (const t of LORE_TYPES) {
-      const opt = document.createElement("option");
-      opt.value = t.key;
-      opt.textContent = t.label;
-      if (t.key === piece.type) opt.selected = true;
-      select.appendChild(opt);
-    }
-    select.onchange = (e) => {
-      piece.type = e.target.value;
-    };
-
-    const nameInput = document.createElement("input");
-    nameInput.type = "text";
-    nameInput.value = piece.name;
-    nameInput.placeholder = "Lore entry name";
-    nameInput.oninput = (e) => {
-      piece.name = e.target.value;
-    };
-
-    const delBtn = document.createElement("button");
-    delBtn.type = "button";
-    delBtn.className = "icon-btn";
-    delBtn.style.width = "30px";
-    delBtn.style.height = "30px";
-    delBtn.style.fontSize = "13px";
-    delBtn.textContent = "✕";
-    delBtn.title = "Remove lore piece";
-    delBtn.onclick = () => {
-      state.cookedLoreDraft.splice(idx, 1);
-      renderCookedLoreDraft();
-    };
-
-    row1.append(select, nameInput, delBtn);
-
-    // Row 2: Keywords + Always Active checkbox
-    const row2 = document.createElement("div");
-    row2.className = "cooked-lore-meta";
-
-    const keysInput = document.createElement("input");
-    keysInput.type = "text";
-    keysInput.value = (piece.keywords || []).join(", ");
-    keysInput.placeholder = "Trigger keywords (comma-separated)";
-    keysInput.oninput = (e) => {
-      piece.keywords = e.target.value
-        .split(",")
-        .map((k) => k.trim())
-        .filter(Boolean);
-    };
-
-    const alwaysLabel = document.createElement("label");
-    alwaysLabel.className = "checkbox-row";
-    alwaysLabel.style.marginTop = "0";
-    alwaysLabel.style.fontSize = "12px";
-
-    const alwaysCb = document.createElement("input");
-    alwaysCb.type = "checkbox";
-    alwaysCb.checked = Boolean(piece.alwaysActive);
-    alwaysCb.onchange = (e) => {
-      piece.alwaysActive = e.target.checked;
-    };
-
-    const alwaysSpan = document.createElement("span");
-    alwaysSpan.textContent = "Always Active";
-    alwaysLabel.append(alwaysCb, alwaysSpan);
-
-    row2.append(keysInput, alwaysLabel);
-
-    // Row 3: Content textarea
-    const contentTa = document.createElement("textarea");
-    contentTa.rows = 2;
-    contentTa.value = piece.content;
-    contentTa.placeholder = "Lore content...";
-    contentTa.oninput = (e) => {
-      piece.content = e.target.value;
-    };
-
-    card.append(row1, row2, contentTa);
-    list.appendChild(card);
-  });
-}
-
-function bindPhase3Events() {
-  $("btn-cook-bot").onclick = openCookerModal;
-  $("btn-close-cooker").onclick = closeCookerModal;
-  $("btn-cooker-cancel").onclick = closeCookerModal;
-
-  $("cooker-avatar-input").onchange = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      state.cookerAvatar = await compressAvatar(file);
-      renderAvatarEl($("cooker-avatar-preview"), state.cookerAvatar, "?");
-    } catch {
-      showToast("Failed to process image");
-    }
-    e.target.value = "";
-  };
-
-  $("btn-cooker-clear-avatar").onclick = () => {
-    state.cookerAvatar = "";
-    renderAvatarEl($("cooker-avatar-preview"), "", "?");
-  };
-
-  $("cooker-files-input").onchange = async (e) => {
-    const files = Array.from(e.target.files || []);
-    for (const file of files) {
-      try {
-        const text = await file.text();
-        if (text.trim()) {
-          state.cookerFiles.push({ id: uid("doc"), name: file.name, text });
-        }
-      } catch {
-        showToast(`Could not read ${file.name}`);
-      }
-    }
-    renderCookerFileChips();
-    e.target.value = "";
-  };
-
-  $("btn-cooker-run").onclick = async () => {
-    const model = $("cooker-model-slug").value.trim() || state.settings.chatModel?.trim();
-    const premise = $("cooker-premise").value.trim();
-    const rawPaste = $("cooker-raw-paste").value.trim();
-
-    if (!premise) {
-      showToast("Please enter a General Premise first");
-      return;
-    }
-    if (!state.settings.apiKey?.trim()) {
-      showToast("Add your OpenRouter API key in Settings first");
-      return;
-    }
-
-    state.cookerAbort = new AbortController();
-    setCookerLoading(true);
-
-    try {
-      const result = await cookBotWithAI({
-        apiKey: state.settings.apiKey,
-        model,
-        premise,
-        referenceDocs: state.cookerFiles,
-        rawPaste,
-        signal: state.cookerAbort.signal,
-      });
-
-      $("cooked-name").value = result.name;
-      $("cooked-description").value = result.description;
-      $("cooked-greeting").value = result.greeting;
-      $("cooked-custom-inst").value = result.customInstruction;
-      state.cookedLoreDraft = result.lore;
-
-      renderCookedLoreDraft();
-      showCookerStep("review");
-      showToast(`Cooked "${result.name}" with ${result.lore.length} lore pieces`);
-    } catch (err) {
-      if (err.name === "AbortError") {
-        showToast("Cooking cancelled");
-      } else {
-        showToast(err.message || "Failed to cook bot");
-      }
-    } finally {
-      state.cookerAbort = null;
-      setCookerLoading(false);
-    }
-  };
-
-  $("btn-cooker-back").onclick = () => showCookerStep("input");
-
-  $("btn-cooked-add-lore").onclick = () => {
-    if (state.cookedLoreDraft.length >= MAX_LORE_PIECES) return;
-    state.cookedLoreDraft.push({
-      id: uid("lore"),
-      type: "character",
-      name: "",
-      keywords: [],
-      alwaysActive: false,
-      content: "",
-    });
-    renderCookedLoreDraft();
-  };
-
-  $("btn-cooker-save").onclick = async () => {
-    const name = $("cooked-name").value.trim();
-    const description = $("cooked-description").value.trim();
-    if (!name || !description) {
-      showToast("Bot Name and Description are required");
-      return;
-    }
-
-    const cleanLore = state.cookedLoreDraft
-      .map((p) => ({
-        ...p,
-        name: (p.name || "").trim(),
-        content: (p.content || "").trim(),
-      }))
-      .filter((p) => p.name && p.content)
-      .slice(0, MAX_LORE_PIECES);
-
-    const saved = await saveBot({
-      id: uid("bot"),
-      name,
-      avatar: state.cookerAvatar,
-      modelSlug: $("cooker-model-slug").value.trim(),
-      description,
-      greeting: $("cooked-greeting").value.trim(),
-      customInstruction: $("cooked-custom-inst").value.trim(),
-      lore: cleanLore,
-    });
-
-    state.bots = await getAllBots();
-    $("modal-cooker").classList.add("hidden");
-    await selectBot(saved.id);
-    closeMobileDrawers();
-    showToast(`Saved "${saved.name}"`);
   };
 }
 
@@ -1830,14 +1577,6 @@ $("btn-force-summarize").onclick = async () => {
       renderMemoryModalList();
     }
   };
-
-// Persist Gist credentials when saving Global Settings
-const origSaveSettings = $("btn-save-settings").onclick;
-$("btn-save-settings").onclick = async () => {
- state.settings.gistToken = $("setting-gist-token").value.trim();
- state.settings.gistId = $("setting-gist-id").value.trim();
- await origSaveSettings();
-};
 
 $("btn-gist-push").onclick = async () => {
  const token = $("setting-gist-token").value.trim();

@@ -7,6 +7,7 @@ const DEFAULT_SETTINGS = {
   chatModel: "deepseek/deepseek-chat-v3-0324",
   summaryModel: "deepseek/deepseek-chat-v3-0324",
   activePersonaId: null,
+  allowFallbacks: true,
 };
 
 let dbPromise = null;
@@ -73,8 +74,12 @@ export async function getAllBots() {
 export async function saveBot(bot) {
   const now = Date.now();
   const record = {
-    lore: [], // Reserved for Phase 2 (max 25 pieces)
+    lore: [],
+    loreScanDepth: 6,
     modelSlug: "",
+    personality: "",
+    scenario: "",
+    mesExample: "",
     customInstruction: "",
     avatar: "",
     createdAt: now,
@@ -126,6 +131,7 @@ export async function saveChat(chat) {
       modelSlug: "",
       pinnedLoreIds: [],
       disabledLoreIds: [],
+      fallbackMode: "inherit",
     },
     createdAt: now,
     ...chat,

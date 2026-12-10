@@ -1,4 +1,4 @@
-export const MAX_LORE_PIECES = 25;
+export const MAX_LORE_PIECES = Infinity;
 
 export const LORE_TYPES = [
   { key: "character", label: "Character", defaultAlways: false },
@@ -33,15 +33,16 @@ function matchesTerm(haystackLower, term) {
  * Returns an array of { piece, active, status, matchedTerm }
  * status: "pinned" | "always" | "matched" | "muted" | "idle"
  */
-export function evaluateActiveLore(bot, chat, messagesSlice = null, scanDepth = 6) {
+export function evaluateActiveLore(bot, chat, messagesSlice = null, scanDepth = null) {
   const loreList = Array.isArray(bot?.lore) ? bot.lore : [];
   if (loreList.length === 0) return [];
 
   const pinned = new Set(chat?.settings?.pinnedLoreIds || []);
   const disabled = new Set(chat?.settings?.disabledLoreIds || []);
 
+  const depth = scanDepth ?? bot?.loreScanDepth ?? 6;
   const sourceMessages = messagesSlice ?? chat?.messages ?? [];
-  const recentWindow = sourceMessages.slice(-scanDepth);
+  const recentWindow = sourceMessages.slice(-depth);
   const combinedText = recentWindow
     .map((m) => (m.swipes?.[m.activeSwipe] || ""))
     .join("\n")
@@ -58,41 +59,80 @@ export function evaluateActiveLore(bot, chat, messagesSlice = null, scanDepth = 
       return { piece, active: true, status: "always", matchedTerm: null };
     }
 
-    // Check name + trigger keywords against recent messages
-    const terms = [piece.name, ...(piece.keywords || [])].filter(Boolean);
-    for (const term of terms) {
+    // Use explicit keywords when present; only fall back to entry name if keywords are empty
+    const explicitKeys = (piece.keywords || []).filter(Boolean);
+    const primaryTerms = explicitKeys.length > 0 ? explicitKeys : [piece.name].filter(Boolean);
+
+    let matchedPrimary = null;
+    for (const term of primaryTerms) {
       if (matchesTerm(combinedText, term)) {
-        return { piece, active: true, status: "matched", matchedTerm: term };
+        matchedPrimary = term;
+        break;
       }
+    }
+
+    if (matchedPrimary) {
+      // Optional V2 selective logic (AND ANY secondary key)
+      const secKeys = (piece.secondaryKeywords || []).filter(Boolean);
+      if (piece.selective && secKeys.length > 0) {
+        const matchedSecondary = secKeys.find((term) => matchesTerm(combinedText, term));
+        if (!matchedSecondary) {
+          return { piece, active: false, status: "idle", matchedTerm: null };
+        }
+        return {
+          piece,
+          active: true,
+          status: "matched",
+          matchedTerm: `${matchedPrimary} + ${matchedSecondary}`,
+        };
+      }
+      return { piece, active: true, status: "matched", matchedTerm: matchedPrimary };
     }
 
     return { piece, active: false, status: "idle", matchedTerm: null };
   });
 }
 
-export function formatLoreForPrompt(evaluatedList, replaceFn) {
-  const activeItems = evaluatedList.filter((item) => item.active);
-  if (activeItems.length === 0) return "";
+function renderLoreItems(items, replaceFn, headerTitle) {
+  if (items.length === 0) return "";
 
-  const grouped = {};
-  for (const { piece } of activeItems) {
-    if (!grouped[piece.type]) grouped[piece.type] = [];
-    grouped[piece.type].push(piece);
-  }
+  const sorted = [...items].sort(
+    (a, b) => (a.piece.insertionOrder ?? 200) - (b.piece.insertionOrder ?? 200)
+  );
 
   const lines = [
-    "[CURRENTLY ACTIVE SCENE LORE]",
-    "The following lore pieces are active in the current scene. Treat them as canon facts:",
+    headerTitle,
+    "Treat the following entries as established canon facts:",
   ];
 
-  for (const typeDef of LORE_TYPES) {
-    const entries = grouped[typeDef.key];
-    if (!entries || entries.length === 0) continue;
-    lines.push(`\n## ${typeDef.label.toUpperCase()}`);
-    for (const entry of entries) {
-      lines.push(`- ${replaceFn(entry.name)}: ${replaceFn(entry.content)}`);
-    }
+  for (const { piece } of sorted) {
+    const typeLabel = getLoreTypeLabel(piece.type);
+    lines.push(`\n### [${typeLabel}] ${replaceFn(piece.name)}`);
+    lines.push(replaceFn(piece.content));
   }
 
   return lines.join("\n");
+}
+
+export function formatStaticLoreForPrompt(evaluatedList, replaceFn, position = null) {
+  const staticItems = evaluatedList.filter((item) => {
+    if (!item.active || item.status !== "always") return false;
+    if (!position) return true;
+    const pos = item.piece.position === "before_char" ? "before_char" : "after_char";
+    return pos === position;
+  });
+
+  const header =
+    position === "before_char"
+      ? "[CORE WORLD RULES & PERMANENT LORE]"
+      : "[PERMANENT LORE]";
+
+  return renderLoreItems(staticItems, replaceFn, header);
+}
+
+export function formatDynamicLoreForPrompt(evaluatedList, replaceFn) {
+  const dynamicItems = evaluatedList.filter(
+    (item) => item.active && (item.status === "matched" || item.status === "pinned")
+  );
+  return renderLoreItems(dynamicItems, replaceFn, "[CURRENTLY ACTIVE SCENE LORE]");
 }

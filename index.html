@@ -27,8 +27,11 @@
       <!-- TAB: BOTS -->
       <div id="tab-bots" class="tab-panel active">
         <div class="panel-actions btn-row">
-          <button id="btn-cook-bot" class="btn btn-primary" style="flex:1.3;">✦ Cook Bot</button>
-          <button id="btn-new-bot" class="btn btn-secondary" style="flex:1;">+ Manual</button>
+          <label class="btn btn-primary" style="flex:1.2;">
+            + Import JSON
+            <input type="file" id="input-import-bot" accept=".json,application/json" hidden />
+          </label>
+          <button id="btn-new-bot" class="btn btn-secondary" style="flex:1;">+ Create Bot</button>
         </div>
         <div id="bot-list" class="item-list"></div>
       </div>
@@ -108,7 +111,17 @@
             id="chat-model-slug"
             placeholder="Leave blank to use default slug"
           />
-          <small class="hint">Provider locked: DeepInfra (Fallback ON)</small>
+          <small id="provider-status-hint" class="hint">Provider: DeepInfra (Fallbacks ON)</small>
+        </div>
+
+        <div class="control-group">
+          <label>Provider Fallbacks (DeepInfra Priority)</label>
+          <div id="fallback-selector" class="segmented-control">
+            <button type="button" class="seg-btn active" data-fallback="inherit">Global</button>
+            <button type="button" class="seg-btn" data-fallback="on">ON</button>
+            <button type="button" class="seg-btn" data-fallback="off">OFF</button>
+          </div>
+          <small class="hint">Turn OFF to force DeepInfra only (prevents strict fallback refusals).</small>
         </div>
 
         <div class="control-group">
@@ -204,18 +217,33 @@
         </div>
 
         <div class="control-group">
-          <label for="bot-description">Character Description &amp; Premise *</label>
-          <textarea id="bot-description" rows="5" placeholder="Who is {{char}}? Setting, personality, tone..."></textarea>
+          <label for="bot-description">Description (Core Identity &amp; Facts) *</label>
+          <textarea id="bot-description" rows="5" placeholder="Core identity, appearance, background summary, cast roster..."></textarea>
         </div>
 
         <div class="control-group">
-          <label for="bot-greeting">Greeting Message</label>
+          <label for="bot-personality">Personality (Wiring, Voice &amp; Boundaries)</label>
+          <textarea id="bot-personality" rows="4" placeholder="Temperament, speech style, friction/boundaries, behavioral triggers..."></textarea>
+        </div>
+
+        <div class="control-group">
+          <label for="bot-scenario">Scenario (Starting Situation &amp; Hidden Context)</label>
+          <textarea id="bot-scenario" rows="4" placeholder="Immediate setting, roles of {{char}} and {{user}}, hidden AI-only context..."></textarea>
+        </div>
+
+        <div class="control-group">
+          <label for="bot-greeting">Opening Greeting (First Message)</label>
           <textarea id="bot-greeting" rows="4" placeholder='*She looks up from the desk.* "Hey {{user}}, glad you made it."'></textarea>
         </div>
 
         <div class="control-group">
+          <label for="bot-mes-example">Example Dialogue (Optional Voice Anchor)</label>
+          <textarea id="bot-mes-example" rows="4" placeholder='<START>&#10;{{user}}: "..."&#10;{{char}}: *...* "..."'></textarea>
+        </div>
+
+        <div class="control-group">
           <label for="bot-custom-inst">Bot System Instruction (Optional)</label>
-          <textarea id="bot-custom-inst" rows="3" placeholder="Special writing style, quirks, or rules for this bot..."></textarea>
+          <textarea id="bot-custom-inst" rows="3" placeholder="Optional card-specific rules (usually blank for SillyTavern V2 cards)..."></textarea>
         </div>
       </div>
       <div class="modal-footer">
@@ -279,6 +307,14 @@
           <small class="hint">Used for 40-message memory compression.</small>
         </div>
 
+        <div class="control-group">
+          <label class="checkbox-row" style="margin-top:0;">
+            <input type="checkbox" id="setting-allow-fallbacks" checked />
+            <span>Allow OpenRouter Provider Fallbacks (DeepInfra priority)</span>
+          </label>
+          <small class="hint">Uncheck to lock all chats to DeepInfra strictly unless overridden per chat.</small>
+        </div>
+
         <hr class="divider" />
 
         <div class="control-group">
@@ -295,7 +331,9 @@
             <input type="checkbox" id="export-include-key" />
             <span>Include API Key in export file</span>
           </label>
-          <hr class="divider" />
+        </div>
+
+        <hr class="divider" />
 
         <div class="control-group">
           <label>Cloud Sync via Private GitHub Gist (Optional)</label>
@@ -306,7 +344,6 @@
             <button type="button" id="btn-gist-pull" class="btn btn-secondary btn-sm">↓ Pull from Cloud</button>
           </div>
           <small class="hint">Syncs bots, chats, lore, memory blocks, and personas across phone &amp; laptop.</small>
-        </div>
         </div>
       </div>
       <div class="modal-footer">
@@ -322,7 +359,7 @@
       <div class="modal-header">
         <div>
           <h3 id="modal-lore-title">Lorebook</h3>
-          <small id="modal-lore-quota" class="hint" style="margin-top:2px;">0 / 25 pieces</small>
+          <small id="modal-lore-quota" class="hint" style="margin-top:2px;">0 pieces</small>
         </div>
         <button class="icon-btn modal-close" data-close="modal-lore">✕</button>
       </div>
@@ -395,128 +432,6 @@
     </div>
   </div>
 
-<!-- MODAL: AI BOT COOKER (PHASE 3) -->
-  <div id="modal-cooker" class="modal hidden">
-    <div class="modal-card modal-lg">
-      <div class="modal-header">
-        <div>
-          <h3 id="cooker-modal-title">✦ Bot Cooker</h3>
-          <small id="cooker-modal-sub" class="hint" style="margin-top:2px;">Provide a premise &amp; wiki files — let the LLM build the bot and lorebook.</small>
-        </div>
-        <button class="icon-btn" id="btn-close-cooker">✕</button>
-      </div>
-
-      <!-- STEP 1: INGREDIENTS -->
-      <div id="cooker-step-input" class="modal-body">
-        <div class="avatar-upload-row">
-          <div id="cooker-avatar-preview" class="avatar avatar-lg">?</div>
-          <div class="avatar-upload-controls">
-            <label class="btn btn-secondary btn-sm">
-              Upload Icon
-              <input type="file" id="cooker-avatar-input" accept="image/*" hidden />
-            </label>
-            <button type="button" id="btn-cooker-clear-avatar" class="btn btn-ghost btn-sm">Clear</button>
-            <small class="hint">Optional. Leave blank for letter avatar.</small>
-          </div>
-        </div>
-
-        <div class="control-group">
-          <label for="cooker-model-slug">OpenRouter Model Slug *</label>
-          <input type="text" id="cooker-model-slug" placeholder="e.g., deepseek/deepseek-chat-v3-0324" />
-          <small class="hint">Used to cook this bot and saved as this bot's default model (DeepInfra + Fallback ON).</small>
-        </div>
-
-        <div class="control-group">
-          <label for="cooker-premise">General Premise &amp; Greeting Direction *</label>
-          <textarea
-            id="cooker-premise"
-            rows="5"
-            placeholder="Describe the world, scenario, tone, and how the opening greeting should start..."
-          ></textarea>
-        </div>
-
-        <div class="control-group">
-          <label>Character / Wiki Reference Files (.txt, .md)</label>
-          <div class="btn-row" style="align-items:center;">
-            <label class="btn btn-secondary btn-sm">
-              + Attach .txt Files
-              <input type="file" id="cooker-files-input" accept=".txt,.md,text/plain" multiple hidden />
-            </label>
-            <small class="hint" style="margin-top:0;">Attach one or more wiki dumps (e.g., Monika.txt, World.txt).</small>
-          </div>
-          <div id="cooker-file-chips" class="file-chip-list"></div>
-        </div>
-
-        <div class="control-group">
-          <label for="cooker-raw-paste">Or Paste Wiki / Character Info Directly (Optional)</label>
-          <textarea
-            id="cooker-raw-paste"
-            rows="4"
-            placeholder="Paste raw wiki text, character bios, or lore notes here..."
-          ></textarea>
-        </div>
-
-        <!-- Loading Banner -->
-        <div id="cooker-loading" class="cooker-loading hidden">
-          <div class="spinner"></div>
-          <div>
-            <div style="font-weight:600; font-size:13px;">Cooking bot &amp; extracting lore pieces...</div>
-            <small class="hint" style="margin-top:2px;">This usually takes 5–20 seconds depending on the model and file size.</small>
-          </div>
-        </div>
-      </div>
-
-      <!-- STEP 2: REVIEW & EDIT COOKED BOT -->
-      <div id="cooker-step-review" class="modal-body hidden">
-        <div class="control-group">
-          <label for="cooked-name">Bot Name *</label>
-          <input type="text" id="cooked-name" />
-        </div>
-
-        <div class="control-group">
-          <label for="cooked-description">Description &amp; Premise *</label>
-          <textarea id="cooked-description" rows="4"></textarea>
-        </div>
-
-        <div class="control-group">
-          <label for="cooked-greeting">Opening Greeting</label>
-          <textarea id="cooked-greeting" rows="4"></textarea>
-        </div>
-
-        <div class="control-group">
-          <label for="cooked-custom-inst">Bot System Instruction</label>
-          <textarea id="cooked-custom-inst" rows="3"></textarea>
-        </div>
-
-        <hr class="divider" />
-
-        <div class="lore-panel-header">
-          <div>
-            <div class="lore-panel-title">Generated Lore Pieces</div>
-            <small id="cooked-lore-count" class="hint" style="margin-top:0;">0 / 25 pieces</small>
-          </div>
-          <button type="button" id="btn-cooked-add-lore" class="btn btn-secondary btn-sm">+ Add Piece</button>
-        </div>
-
-        <div id="cooked-lore-list" class="cooked-lore-list"></div>
-      </div>
-
-      <!-- FOOTER STEP 1 -->
-      <div id="cooker-footer-input" class="modal-footer">
-        <button type="button" id="btn-cooker-cancel" class="btn btn-ghost">Cancel</button>
-        <div class="spacer"></div>
-        <button type="button" id="btn-cooker-run" class="btn btn-primary">✦ Cook Bot</button>
-      </div>
-
-      <!-- FOOTER STEP 2 -->
-      <div id="cooker-footer-review" class="modal-footer hidden">
-        <button type="button" id="btn-cooker-back" class="btn btn-ghost">← Back / Re-cook</button>
-        <div class="spacer"></div>
-        <button type="button" id="btn-cooker-save" class="btn btn-primary">Save Bot &amp; Start Chat</button>
-      </div>
-    </div>
-  </div>
-
 <!-- MODAL: ROLLING MEMORY BLOCKS (PHASE 4) -->
   <div id="modal-memory" class="modal hidden">
     <div class="modal-card modal-lg">
@@ -536,7 +451,7 @@
           <button type="button" id="btn-force-summarize" class="btn btn-secondary btn-sm">Summarize Oldest 30 Now</button>
         </div>
 
-        <div id="memory-blocks-list" class="cooked-lore-list"></div>
+        <div id="memory-blocks-list" class="memory-blocks-list"></div>
       </div>
 
       <div class="modal-footer">
