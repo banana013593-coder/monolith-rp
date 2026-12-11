@@ -78,6 +78,13 @@
             </svg>
             <span id="gallery-badge" class="gallery-badge hidden">0</span>
           </button>
+          <button id="btn-open-voices" class="icon-btn hidden" title="Character Voices (Fish Audio)">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+            </svg>
+          </button>
           <button id="btn-edit-active-bot" class="icon-btn hidden" title="Edit Bot">✎</button>
           <button id="btn-toggle-right" class="icon-btn" title="Chat Settings">⚙</button>
         </div>
@@ -91,6 +98,16 @@
       </section>
 
       <footer class="composer-bar">
+        <button
+          id="btn-scroll-bottom"
+          class="scroll-bottom-btn hidden"
+          type="button"
+          title="Jump to latest message"
+          aria-label="Jump to latest message"
+        >
+          <span class="scroll-bottom-arrow">↓</span>
+          <span id="scroll-stream-dot" class="scroll-stream-dot hidden"></span>
+        </button>
         <div class="composer-inner">
           <textarea
             id="chat-input"
@@ -366,6 +383,40 @@
           </div>
           <small class="hint">Reference images are kept out of GitHub Gist so cloud sync stays fast. Use this pack to copy images between laptop &amp; phone.</small>
         </div>
+
+        <hr class="divider" />
+
+        <div class="control-group">
+          <label for="setting-fish-api-key">Fish Audio API Key (Optional · Voice Acting)</label>
+          <input type="password" id="setting-fish-api-key" placeholder="Fish Audio API Key" autocomplete="off" />
+          <small class="hint">Stored locally in IndexedDB and excluded from GitHub Gist sync.</small>
+        </div>
+
+        <div class="control-group">
+          <label for="setting-fish-model">Fish Audio TTS Model</label>
+          <select id="setting-fish-model">
+            <option value="drama-3">drama-3 (Directed Acting · Best Emotion)</option>
+            <option value="s3-pro">s3-pro (Fast &amp; Cost-Effective)</option>
+            <option value="s3-pro-free">s3-pro-free (Free Tier for Testing)</option>
+            <option value="s2.1-pro">s2.1-pro (Legacy Multi-Speaker)</option>
+          </select>
+        </div>
+
+        <div class="control-group">
+          <label for="setting-fish-proxy-url">Fish Audio CORS Proxy URL (Optional)</label>
+          <input type="text" id="setting-fish-proxy-url" placeholder="https://your-worker.your-name.workers.dev" />
+          <small class="hint">Leave blank to test direct calls first. Paste your Cloudflare Worker URL if blocked by browser CORS.</small>
+        </div>
+
+        <div class="control-group">
+          <label for="setting-tts-director-model">Dialogue Director Model Slug (Optional)</label>
+          <input type="text" id="setting-tts-director-model" placeholder="e.g., google/gemini-2.5-flash-lite (blank = Summarizer/Chat)" />
+          <label class="checkbox-row">
+            <input type="checkbox" id="setting-tts-use-director" checked />
+            <span>Use AI Dialogue Director (multi-speaker &amp; grounded emotion cues)</span>
+          </label>
+          <small class="hint">Uncheck for zero-LLM regex dialogue extraction on solo bots.</small>
+        </div>
       </div>
       <div class="modal-footer">
         <button class="btn btn-ghost modal-close" data-close="modal-settings">Cancel</button>
@@ -483,39 +534,49 @@
     </div>
   </div>
 
-  <!-- MODAL: SMART REFERENCE GALLERY -->
+ <!-- MODAL: SMART REFERENCE GALLERY -->
   <div id="modal-gallery" class="modal hidden">
-    <div class="modal-card modal-xl">
-      <div class="modal-header">
-        <div>
+    <div class="modal-card modal-gallery-card">
+      <div class="modal-header gallery-modal-header">
+        <div class="gallery-header-title-wrap">
           <h3>Reference Gallery</h3>
-          <small id="gallery-modal-sub" class="hint" style="margin-top:2px;">Active characters in scene appear first. Tap any image to zoom.</small>
+          <small id="gallery-modal-sub" class="hint" style="margin-top:1px;">Swipe left or right · Tap image to zoom</small>
         </div>
-        <button class="icon-btn modal-close" data-close="modal-gallery">✕</button>
+        <div class="gallery-header-actions">
+          <button type="button" id="btn-gallery-manage" class="btn btn-secondary btn-sm">Edit</button>
+          <button class="icon-btn modal-close" data-close="modal-gallery" title="Close">✕</button>
+        </div>
       </div>
 
-      <div class="modal-body gallery-modal-body">
+      <!-- Compact Horizontal Quick-Jump Pill Strip -->
+      <div id="gallery-pill-strip" class="gallery-pill-strip"></div>
+
+      <!-- Shared hidden file input for placeholder cards & Edit mode -->
+      <input type="file" id="gallery-file-input" accept="image/*" multiple hidden />
+
+      <!-- VIEW MODE: Continuous Horizontal Swipe Carousel -->
+      <div id="gallery-carousel-view" class="gallery-carousel-view">
+        <button type="button" id="gallery-prev-btn" class="icon-btn gallery-nav-btn gallery-nav-prev" title="Previous slide">◀</button>
+        <div id="gallery-carousel" class="gallery-carousel"></div>
+        <button type="button" id="gallery-next-btn" class="icon-btn gallery-nav-btn gallery-nav-next" title="Next slide">▶</button>
+        <div id="gallery-slide-counter" class="gallery-slide-counter hidden">1 / 1</div>
+      </div>
+
+      <!-- EDIT MODE: Upload, Rename Labels & Delete -->
+      <div id="gallery-manage-view" class="modal-body gallery-manage-view hidden">
         <div class="gallery-controls-bar">
           <label class="checkbox-row" style="margin-top:0; font-size:12px;">
             <input type="checkbox" id="gallery-show-all-lore" />
             <span>Show all lore entries (locations, monsters, items)</span>
           </label>
-          <button type="button" id="btn-gallery-manage" class="btn btn-secondary btn-sm">Edit Labels / Delete</button>
         </div>
-
-        <div id="gallery-tabs" class="gallery-tabs"></div>
-
-        <hr class="divider" style="margin:12px 0;" />
 
         <div class="gallery-viewer-header">
           <div>
             <div id="gallery-selected-name" class="gallery-selected-name">Select a character</div>
             <small id="gallery-selected-meta" class="hint" style="margin-top:0;"></small>
           </div>
-          <label id="gallery-upload-label" class="btn btn-primary btn-sm">
-            + Upload Images
-            <input type="file" id="gallery-file-input" accept="image/*" multiple hidden />
-          </label>
+          <button type="button" id="btn-gallery-upload" class="btn btn-primary btn-sm">+ Upload Images</button>
         </div>
 
         <div id="gallery-grid" class="gallery-grid"></div>
@@ -532,6 +593,36 @@
       <div id="lightbox-caption" class="lightbox-caption"></div>
     </div>
     <button type="button" id="lightbox-next" class="icon-btn lightbox-nav lightbox-next" title="Next">▶</button>
+  </div>
+
+  <!-- MODAL: CHARACTER VOICES (FISH AUDIO) -->
+  <div id="modal-voices" class="modal hidden">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <div>
+          <h3 id="modal-voices-title">Character Voices</h3>
+          <small class="hint" style="margin-top:2px;">Paste a Fish Audio Voice ID per character. Voice IDs sync with your bots via GitHub Gist.</small>
+        </div>
+        <button class="icon-btn modal-close" data-close="modal-voices">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="gallery-controls-bar">
+          <label class="checkbox-row" style="margin-top:0; font-size:12px;">
+            <input type="checkbox" id="voices-show-all-lore" />
+            <span>Show all lore entries (non-character entities)</span>
+          </label>
+        </div>
+
+        <div id="voices-cast-list" class="voices-cast-list"></div>
+      </div>
+
+      <div class="modal-footer">
+        <button class="btn btn-ghost modal-close" data-close="modal-voices">Cancel</button>
+        <div class="spacer"></div>
+        <button type="button" id="btn-save-voices" class="btn btn-primary">Save Voices</button>
+      </div>
+    </div>
   </div>
 
   <!-- TOAST NOTIFICATION -->

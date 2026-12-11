@@ -8,6 +8,11 @@ const DEFAULT_SETTINGS = {
   summaryModel: "deepseek/deepseek-chat-v3-0324",
   activePersonaId: null,
   allowFallbacks: true,
+  fishApiKey: "",
+  fishModel: "drama-3",
+  fishProxyUrl: "",
+  ttsDirectorModel: "",
+  ttsUseDirector: true,
 };
 
 let dbPromise = null;
@@ -85,6 +90,7 @@ export async function saveBot(bot) {
     mesExample: "",
     customInstruction: "",
     avatar: "",
+    voiceId: "",
     createdAt: now,
     ...bot,
     updatedAt: now,
@@ -178,7 +184,10 @@ export async function deletePersona(personaId) {
 export async function exportDatabase(includeApiKey = false) {
   const settings = await getSettings();
   const exportedSettings = { ...settings };
-  if (!includeApiKey) exportedSettings.apiKey = "";
+  if (!includeApiKey) {
+    exportedSettings.apiKey = "";
+    exportedSettings.fishApiKey = "";
+  }
   exportedSettings.gistToken = ""; // Never export or push GitHub PAT
 
   return {
@@ -202,6 +211,8 @@ export async function importDatabase(jsonData) {
     ...currentSettings,
     ...(jsonData.settings || {}),
     apiKey: jsonData.settings?.apiKey || currentSettings.apiKey,
+    fishApiKey: jsonData.settings?.fishApiKey || currentSettings.fishApiKey || "",
+    fishProxyUrl: jsonData.settings?.fishProxyUrl || currentSettings.fishProxyUrl || "",
     gistToken: currentSettings.gistToken || "",
     gistId: jsonData.settings?.gistId || currentSettings.gistId || "",
   };

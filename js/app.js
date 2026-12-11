@@ -30,6 +30,13 @@ import {
 
 import { parseBotJson } from "./importer.js";
 import { initGallery, openGalleryModal, refreshGalleryBadge } from "./gallery.js";
+import {
+  initTts,
+  openVoicesModal,
+  toggleMessageVoice,
+  stopActiveAudio,
+  refreshTtsButtons,
+} from "./tts.js";
 
 import {
   SUMMARY_TRIGGER_COUNT,
@@ -55,6 +62,8 @@ const state = {
   loreFilter: "all",
   editingLoreId: null,
   isSummarizing: false,
+  autoScrollLocked: true,
+  lastFeedScrollTop: 0,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -159,6 +168,43 @@ function closeMobileDrawers() {
   $("drawer-backdrop").classList.add("hidden");
 }
 
+const AUTO_SCROLL_THRESHOLD = 80;
+
+function getFeedDistanceFromBottom(feed = $("chat-feed")) {
+  if (!feed) return 0;
+  return Math.max(0, feed.scrollHeight - feed.scrollTop - feed.clientHeight);
+}
+
+function updateScrollBottomButton() {
+  const btn = $("btn-scroll-bottom");
+  const dot = $("scroll-stream-dot");
+  const feed = $("chat-feed");
+  if (!btn || !feed) return;
+
+  const hasChat = Boolean(getActiveBot() && getActiveChat());
+  const dist = getFeedDistanceFromBottom(feed);
+  const hasOverflow = feed.scrollHeight - feed.clientHeight > AUTO_SCROLL_THRESHOLD;
+  const showBtn = hasChat && hasOverflow && (!state.autoScrollLocked || dist > AUTO_SCROLL_THRESHOLD);
+
+  btn.classList.toggle("hidden", !showBtn);
+  if (dot) {
+    dot.classList.toggle("hidden", !(showBtn && state.isGenerating));
+  }
+}
+
+function scrollFeedToBottom(smooth = false) {
+  const feed = $("chat-feed");
+  if (!feed) return;
+  state.autoScrollLocked = true;
+  if (smooth && !state.isGenerating) {
+    feed.scrollTo({ top: feed.scrollHeight, behavior: "smooth" });
+  } else {
+    feed.scrollTop = feed.scrollHeight;
+    state.lastFeedScrollTop = feed.scrollTop;
+  }
+  updateScrollBottomButton();
+}
+
 // --- INITIALIZATION ---
 async function init() {
   state.settings = await getSettings();
@@ -183,7 +229,7 @@ function renderAll() {
   renderChatList();
   renderPersonaList();
   renderHeaderAndRightBar();
-  renderChatFeed();
+  renderChatFeed({ scrollToBottom: true });
 }
 
 function renderBotList() {
@@ -276,11 +322,12 @@ function renderChatList() {
     actions.appendChild(delBtn);
     card.append(info, actions);
     card.addEventListener("click", () => {
+      stopActiveAudio();
       state.activeChatId = chat.id;
       state.editingMsgId = null;
       renderChatList();
       renderHeaderAndRightBar();
-      renderChatFeed();
+      renderChatFeed({ scrollToBottom: true });
       closeMobileDrawers();
     });
     list.appendChild(card);
@@ -354,12 +401,14 @@ function renderHeaderAndRightBar() {
     $("active-chat-meta").textContent = chat ? chat.title : "No active chat";
     $("btn-edit-active-bot").classList.remove("hidden");
     $("btn-open-gallery").classList.remove("hidden");
+    $("btn-open-voices").classList.remove("hidden");
   } else {
     renderAvatarEl($("active-bot-avatar"), "", "?");
     $("active-bot-name").textContent = "No Bot Selected";
     $("active-chat-meta").textContent = "Create or select a bot to begin";
     $("btn-edit-active-bot").classList.add("hidden");
     $("btn-open-gallery").classList.add("hidden");
+    $("btn-open-voices").classList.add("hidden");
   }
 
   $("active-persona-badge").textContent = persona ? persona.name : "Default (User)";
@@ -372,7 +421,7 @@ function renderHeaderAndRightBar() {
   renderRightSidebarControls();
 }
 
-function renderChatFeed() {
+function renderChatFeed({ scrollToBottom = false } = {}) {
   const feed = $("chat-feed");
   const bot = getActiveBot();
   const chat = getActiveChat();
@@ -385,9 +434,11 @@ function renderChatFeed() {
         <p>Add your OpenRouter key in <strong>API &amp; Backup Settings</strong>, then create a bot from the left panel.</p>
       </div>
     `;
+    updateScrollBottomButton();
     return;
   }
 
+  const prevScrollTop = feed.scrollTop;
   feed.innerHTML = "";
   const userName = persona?.name || "User";
 
@@ -470,6 +521,7 @@ function renderChatFeed() {
         prev.textContent = "◀";
         prev.disabled = msg.activeSwipe === 0;
         prev.onclick = async () => {
+          stopActiveAudio();
           msg.activeSwipe--;
           await saveChat(chat);
           renderChatFeed();
@@ -482,6 +534,7 @@ function renderChatFeed() {
         next.textContent = "▶";
         next.disabled = msg.activeSwipe === msg.swipes.length - 1;
         next.onclick = async () => {
+          stopActiveAudio();
           msg.activeSwipe++;
           await saveChat(chat);
           renderChatFeed();
@@ -489,6 +542,14 @@ function renderChatFeed() {
 
         nav.append(prev, counter, next);
         controls.appendChild(nav);
+      }
+
+      // Manual Fish Audio Voice button (assistant messages only)
+      if (msg.role === "assistant" && activeText.trim()) {
+        const btnVoice = makeMsgBtn("🔊 Voice", () => toggleMessageVoice(msg));
+        btnVoice.classList.add("msg-tts-btn");
+        btnVoice.dataset.ttsKey = `${msg.id}:${msg.activeSwipe}`;
+        controls.appendChild(btnVoice);
       }
 
       // Regenerate / New Swipe (last assistant message, not greeting index 0)
@@ -517,10 +578,17 @@ function renderChatFeed() {
     feed.appendChild(row);
   });
 
-  feed.scrollTop = feed.scrollHeight;
+  if (scrollToBottom || state.autoScrollLocked) {
+    state.autoScrollLocked = true;
+    feed.scrollTop = feed.scrollHeight;
+  } else {
+    feed.scrollTop = prevScrollTop;
+  }
+  state.lastFeedScrollTop = feed.scrollTop;
+  updateScrollBottomButton();
+  refreshTtsButtons();
   renderActiveLorePanel();
 }
-
 function makeMsgBtn(label, handler) {
   const btn = document.createElement("button");
   btn.className = "msg-btn";
@@ -531,6 +599,7 @@ function makeMsgBtn(label, handler) {
 
 // --- BOT & CHAT ACTIONS ---
 async function selectBot(botId) {
+  stopActiveAudio();
   state.activeBotId = botId;
   state.editingMsgId = null;
   state.chats = await getChatsByBot(botId);
@@ -572,7 +641,7 @@ async function createNewChatForBot(botId, customTitle = null) {
   state.activeChatId = newChat.id;
   renderChatList();
   renderHeaderAndRightBar();
-  renderChatFeed();
+  renderChatFeed({ scrollToBottom: true });
 }
 
 async function branchFromMessage(msgIndex) {
@@ -595,9 +664,9 @@ async function branchFromMessage(msgIndex) {
   state.activeChatId = branch.id;
   renderChatList();
   renderHeaderAndRightBar();
-  renderChatFeed();
+  renderChatFeed({ scrollToBottom: true });
   showToast("Branched into new chat");
-}
+  }
 
 async function rewindToMessage(msgIndex) {
   const chat = getActiveChat();
@@ -701,7 +770,7 @@ async function runStreamForMessage(bot, chat, targetMsg, historySlice) {
   $("btn-send").classList.add("hidden");
   $("btn-stop").classList.remove("hidden");
   $("chat-input").disabled = true;
-  renderChatFeed();
+  renderChatFeed({ scrollToBottom: true });
 
   const payloadMessages = buildMessagesPayload({
     bot,
@@ -727,7 +796,11 @@ async function runStreamForMessage(bot, chat, targetMsg, historySlice) {
         targetMsg.swipes[targetMsg.activeSwipe] = fullText;
         if (targetBubble) {
           targetBubble.innerHTML = renderMarkdown(fullText, bot.name, userName);
-          feed.scrollTop = feed.scrollHeight;
+          if (state.autoScrollLocked) {
+            feed.scrollTop = feed.scrollHeight;
+            state.lastFeedScrollTop = feed.scrollTop;
+          }
+          updateScrollBottomButton();
         }
       },
     });
@@ -797,6 +870,11 @@ function openSettingsModal() {
   $("setting-allow-fallbacks").checked = state.settings.allowFallbacks !== false;
   $("setting-gist-token").value = state.settings.gistToken || "";
   $("setting-gist-id").value = state.settings.gistId || "";
+  $("setting-fish-api-key").value = state.settings.fishApiKey || "";
+  $("setting-fish-model").value = state.settings.fishModel || "drama-3";
+  $("setting-fish-proxy-url").value = state.settings.fishProxyUrl || "";
+  $("setting-tts-director-model").value = state.settings.ttsDirectorModel || "";
+  $("setting-tts-use-director").checked = state.settings.ttsUseDirector !== false;
   $("modal-settings").classList.remove("hidden");
 }
 
@@ -988,6 +1066,11 @@ function bindEvents() {
       allowFallbacks: $("setting-allow-fallbacks").checked,
       gistToken: $("setting-gist-token").value.trim(),
       gistId: $("setting-gist-id").value.trim(),
+      fishApiKey: $("setting-fish-api-key").value.trim(),
+      fishModel: $("setting-fish-model").value,
+      fishProxyUrl: $("setting-fish-proxy-url").value.trim(),
+      ttsDirectorModel: $("setting-tts-director-model").value.trim(),
+      ttsUseDirector: $("setting-tts-use-director").checked,
     });
     $("modal-settings").classList.add("hidden");
     renderRightSidebarControls();
@@ -1054,6 +1137,25 @@ function bindEvents() {
 
   $("btn-send").onclick = sendUserMessage;
   $("btn-stop").onclick = () => state.abortController?.abort();
+
+  const chatFeed = $("chat-feed");
+  chatFeed.addEventListener("scroll", () => {
+    const currentTop = chatFeed.scrollTop;
+    const dist = getFeedDistanceFromBottom(chatFeed);
+
+    if (dist > AUTO_SCROLL_THRESHOLD) {
+      state.autoScrollLocked = false;
+    } else if (currentTop < state.lastFeedScrollTop && dist > 16) {
+      state.autoScrollLocked = false;
+    } else if (dist <= 24) {
+      state.autoScrollLocked = true;
+    }
+
+    state.lastFeedScrollTop = currentTop;
+    updateScrollBottomButton();
+  }, { passive: true });
+
+  $("btn-scroll-bottom").onclick = () => scrollFeedToBottom(true);
   bindPhase2Events();
   bindPhase4Events();
   initGallery({
@@ -1064,6 +1166,19 @@ function bindEvents() {
   });
 
   $("btn-open-gallery").onclick = () => openGalleryModal();
+
+  initTts({
+    getActiveBot,
+    getActiveChat,
+    getActivePersona,
+    getSettings: () => state.settings,
+    showToast,
+    onBotUpdated: async () => {
+      state.bots = await getAllBots();
+    },
+  });
+
+  $("btn-open-voices").onclick = () => openVoicesModal();
 
   $("btn-export-gallery").onclick = async () => {
     const pack = await exportGalleryPack();

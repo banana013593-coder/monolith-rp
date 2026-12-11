@@ -288,6 +288,7 @@ export async function requestCompletion({
   temperature = 0.7,
   maxTokens,
   allowFallbacks = true,
+  useProviderOrder = true,
   reasoning = DEFAULT_REASONING,
   signal,
 }) {
@@ -303,8 +304,10 @@ export async function requestCompletion({
     messages,
     temperature,
     stream: false,
-    provider: buildProviderConfig(allowFallbacks),
   };
+  if (useProviderOrder) {
+    body.provider = buildProviderConfig(allowFallbacks);
+  }
   if (maxTokens) body.max_tokens = maxTokens;
   if (reasoning) body.reasoning = reasoning;
 
