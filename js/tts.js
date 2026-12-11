@@ -137,6 +137,9 @@ function cleanSpokenText(rawLine) {
   return String(rawLine || "")
     .replace(/<\|speaker:\d+\|>/gi, "")
     .replace(/^[“"]+|[”"]+$/g, "")
+    .replace(/[‘’]/g, "'")
+    .replace(/…/g, "...")
+    .replace(/\s*[—–]\s*/g, ", ")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -246,13 +249,14 @@ function buildFishRequestPayload(directedLines, roster, fallbackVoiceId) {
   if (uniqueVoiceIds.length === 1) {
     const script = resolvedTurns
       .map((t) => (t.cue ? `[${t.cue}] ${t.text}` : t.text))
-      .join(" ");
+      .join("\n");
 
     return {
       text: script,
       reference_id: uniqueVoiceIds[0],
       format: "mp3",
-      latency: "balanced",
+      latency: "normal",
+      normalize: true,
     };
   }
 
@@ -263,10 +267,11 @@ function buildFishRequestPayload(directedLines, roster, fallbackVoiceId) {
   });
 
   return {
-    text: parts.join(" "),
+    text: parts.join("\n"),
     reference_id: uniqueVoiceIds,
     format: "mp3",
-    latency: "balanced",
+    latency: "normal",
+    normalize: true,
   };
 }
 
