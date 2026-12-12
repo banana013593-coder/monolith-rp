@@ -157,6 +157,47 @@ function showToast(msg) {
   toastTimer = setTimeout(() => el.classList.add("hidden"), 2600);
 }
 
+const COPY_ICON_SVG = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>`;
+const CHECK_ICON_SVG = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
+
+async function copyTextToClipboard(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (_) {}
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function updateSendButtonState() {
+  const btn = $("btn-send");
+  const input = $("chat-input");
+  const chat = getActiveChat();
+  if (!btn || !input) return;
+
+  const lastMsg = chat?.messages?.[chat.messages.length - 1];
+  const awaitingReply = Boolean(
+    chat && !input.value.trim() && lastMsg && lastMsg.role === "user"
+  );
+
+  btn.textContent = awaitingReply ? "Reply" : "Send";
+  btn.title = awaitingReply ? "Generate bot reply" : "Send";
+}
+
 function isMobile() {
   return window.innerWidth <= 860;
 }
@@ -418,6 +459,7 @@ function renderHeaderAndRightBar() {
   const canType = Boolean(bot && chat && !state.isGenerating);
   $("chat-input").disabled = !canType;
   $("btn-send").disabled = !canType;
+  updateSendButtonState();
   renderRightSidebarControls();
 }
 
@@ -490,7 +532,7 @@ function renderChatFeed({ scrollToBottom = false } = {}) {
       };
 
       const btnSave = document.createElement("button");
-      btnSave.className = "btn btn-primary btn-sm";
+      btnSave.className = msg.role === "user" ? "btn btn-secondary btn-sm" : "btn btn-primary btn-sm";
       btnSave.textContent = "Save";
       btnSave.onclick = async () => {
         msg.swipes[msg.activeSwipe] = ta.value;
@@ -499,7 +541,39 @@ function renderChatFeed({ scrollToBottom = false } = {}) {
         renderChatFeed();
       };
 
-      editActions.append(btnCancel, btnSave);
+      if (msg.role === "user") {
+        const btnSaveSend = document.createElement("button");
+        btnSaveSend.className = "btn btn-primary btn-sm";
+        btnSaveSend.textContent = "Save & Send";
+        btnSaveSend.onclick = async () => {
+          const updatedText = ta.value.trim();
+          if (!updatedText) {
+            showToast("Message cannot be empty");
+            return;
+          }
+          const trailingCount = chat.messages.length - 1 - index;
+          if (trailingCount > 1) {
+            const pastCutoff = index + 1 < getSafeArchivedCount(chat);
+            const confirmMsg = pastCutoff
+              ? `Save edit, delete ${trailingCount} later messages (past Memory Cutoff), and generate a new reply?`
+              : `Save edit, delete ${trailingCount} later messages, and generate a new reply?`;
+            if (!confirm(confirmMsg)) return;
+          }
+
+          stopActiveAudio();
+          msg.swipes[msg.activeSwipe] = updatedText;
+          chat.messages = chat.messages.slice(0, index + 1);
+          chat.archivedCount = getSafeArchivedCount(chat);
+          state.editingMsgId = null;
+          await saveChat(chat);
+          await generateAssistantReply();
+        };
+
+        editActions.append(btnCancel, btnSave, btnSaveSend);
+      } else {
+        editActions.append(btnCancel, btnSave);
+      }
+
       bubble.append(ta, editActions);
     } else {
       bubble.innerHTML = activeText
@@ -559,6 +633,11 @@ function renderChatFeed({ scrollToBottom = false } = {}) {
         controls.appendChild(btnRegen);
       }
 
+      // Reply button when the latest message is from the user (e.g. after rewinding)
+      if (msg.role === "user" && isLast) {
+        controls.appendChild(makeMsgBtn("▶ Reply", () => generateAssistantReply()));
+      }
+
       controls.appendChild(makeMsgBtn("Edit", () => {
         state.editingMsgId = msg.id;
         renderChatFeed();
@@ -571,6 +650,31 @@ function renderChatFeed({ scrollToBottom = false } = {}) {
       }
 
       controls.appendChild(makeMsgBtn("Delete", () => deleteSingleMessage(index)));
+
+      if (activeText.trim()) {
+        const btnCopy = document.createElement("button");
+        btnCopy.type = "button";
+        btnCopy.className = "msg-btn msg-icon-btn";
+        btnCopy.title = "Copy message";
+        btnCopy.setAttribute("aria-label", "Copy message");
+        btnCopy.innerHTML = COPY_ICON_SVG;
+        btnCopy.onclick = async () => {
+          const resolvedCopy = replacePlaceholders(activeText, bot.name, userName);
+          const ok = await copyTextToClipboard(resolvedCopy);
+          if (ok) {
+            btnCopy.innerHTML = CHECK_ICON_SVG;
+            btnCopy.classList.add("is-copied");
+            showToast("Message copied");
+            setTimeout(() => {
+              btnCopy.innerHTML = COPY_ICON_SVG;
+              btnCopy.classList.remove("is-copied");
+            }, 1400);
+          } else {
+            showToast("Could not copy message");
+          }
+        };
+        controls.appendChild(btnCopy);
+      }
     }
 
     wrap.append(sender, bubble, controls);
@@ -586,6 +690,7 @@ function renderChatFeed({ scrollToBottom = false } = {}) {
   }
   state.lastFeedScrollTop = feed.scrollTop;
   updateScrollBottomButton();
+  updateSendButtonState();
   refreshTtsButtons();
   renderActiveLorePanel();
 }
@@ -715,23 +820,12 @@ function resolveAllowFallbacks(chat) {
   return state.settings?.allowFallbacks !== false;
 }
 
-async function sendUserMessage() {
-  const input = $("chat-input");
-  const text = input.value.trim();
+async function generateAssistantReply() {
   const bot = getActiveBot();
   const chat = getActiveChat();
-  if (!text || !bot || !chat || state.isGenerating) return;
+  if (!bot || !chat || state.isGenerating) return;
 
-  input.value = "";
-  input.style.height = "auto";
-
-  chat.messages.push({
-    id: uid("msg"),
-    role: "user",
-    swipes: [text],
-    activeSwipe: 0,
-    timestamp: Date.now(),
-  });
+  stopActiveAudio();
 
   const assistantMsg = {
     id: uid("msg"),
@@ -744,6 +838,37 @@ async function sendUserMessage() {
   await saveChat(chat);
 
   await runStreamForMessage(bot, chat, assistantMsg, getActiveHistorySlice(chat).slice(0, -1));
+}
+
+async function sendUserMessage() {
+  const input = $("chat-input");
+  const text = input.value.trim();
+  const bot = getActiveBot();
+  const chat = getActiveChat();
+  if (!bot || !chat || state.isGenerating) return;
+
+  // Empty Send after rewinding/deleting to a user message generates a new bot reply
+  if (!text) {
+    const lastMsg = chat.messages[chat.messages.length - 1];
+    if (lastMsg && lastMsg.role === "user") {
+      await generateAssistantReply();
+    }
+    return;
+  }
+
+  input.value = "";
+  input.style.height = "auto";
+  updateSendButtonState();
+
+  chat.messages.push({
+    id: uid("msg"),
+    role: "user",
+    swipes: [text],
+    activeSwipe: 0,
+    timestamp: Date.now(),
+  });
+
+  await generateAssistantReply();
 }
 
 async function regenerateLastMessage() {
@@ -1126,6 +1251,7 @@ function bindEvents() {
   chatInput.addEventListener("input", () => {
     chatInput.style.height = "auto";
     chatInput.style.height = `${Math.min(chatInput.scrollHeight, 160)}px`;
+    updateSendButtonState();
   });
 
   chatInput.addEventListener("keydown", (e) => {

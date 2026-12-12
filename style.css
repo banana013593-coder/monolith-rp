@@ -415,6 +415,20 @@ html, body {
   color: var(--text);
 }
 
+.msg-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 6px;
+  line-height: 1;
+}
+
+.msg-icon-btn.is-copied {
+  color: #6ee7b7;
+  border-color: #265947;
+  background: #132620;
+}
+
 .swipe-nav {
   display: inline-flex;
   align-items: center;
