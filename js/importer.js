@@ -13,23 +13,89 @@ function cleanKeyList(raw) {
   return [];
 }
 
-function inferLoreType(entry, alwaysActive) {
-  const explicit = String(entry?.type || "").trim().toLowerCase();
-  if (VALID_LORE_TYPES.has(explicit)) return explicit;
+const LORE_TYPE_ALIASES = {
+  char: "character",
+  characters: "character",
+  npc: "character",
+  person: "character",
+  cast: "character",
+  rule: "rules",
+  system: "rules",
+  mechanic: "rules",
+  mechanics: "rules",
+  item: "items",
+  gear: "items",
+  weapon: "items",
+  artifact: "items",
+  species: "race",
+  monster: "race",
+  monsters: "race",
+  creature: "race",
+  creatures: "race",
+  beast: "race",
+  beasts: "race",
+  entity: "race",
+  place: "location",
+  locations: "location",
+  setting: "location",
+  world: "location",
+  lore: "premise",
+  plot: "premise",
+  faction: "premise",
+  factions: "premise",
+  organization: "premise",
+  history: "premise",
+  backstory: "premise",
+  secret: "premise",
+  event: "premise",
+  story: "premise",
+};
 
+function inferLoreType(entry, alwaysActive) {
+  // 1. Trust explicit label from V2 extensions or Monolith JSON
+  const rawExplicit =
+    entry?.extensions?.monolith_type ??
+    entry?.extensions?.lore_type ??
+    entry?.extensions?.category ??
+    entry?.type ??
+    "";
+  const normalizedExplicit = String(rawExplicit).trim().toLowerCase();
+  const mappedExplicit = LORE_TYPE_ALIASES[normalizedExplicit] || normalizedExplicit;
+  if (VALID_LORE_TYPES.has(mappedExplicit)) return mappedExplicit;
+
+  // 2. Fallback for external/older V2 cards without monolith_type
   const title = String(entry?.comment || entry?.name || "").toLowerCase();
+  const content = String(entry?.content || "").toLowerCase();
   const order = Number(entry?.insertion_order);
 
+  // Explicit bracket/prefix tags in title (e.g. "Character: Hiyori")
+  if (/^(\[)?(character|npc|person)\b/i.test(title)) return "character";
+  if (/^(\[)?(monster|creature|species|race|entity|beast)\b/i.test(title)) return "race";
+  if (/^(\[)?(location|place|area|room|region)\b/i.test(title)) return "location";
+  if (/^(\[)?(rule|rules|system|mechanic)\b/i.test(title)) return "rules";
+  if (/^(\[)?(item|items|weapon|artifact|relic)\b/i.test(title)) return "items";
+  if (/^(\[)?(premise|lore|faction|history|secret|plot|event)\b/i.test(title)) return "premise";
+
+  // Keyword checks (check monsters/races & premises before locations)
   if (/\b(rule|rules|law|magic|system|mechanic|combat|power)\b/.test(title)) return "rules";
   if (/\b(item|items|weapon|artifact|relic|gear|tool|potion)\b/.test(title)) return "items";
-  if (/\b(race|species|bloodline|clan|tribe|monster|creature)\b/.test(title)) return "race";
-  if (/\b(location|place|city|town|room|building|world|realm|school|academy|district|region|base)\b/.test(title)) return "location";
-  if (/\b(premise|lore|history|timeline|backstory|plot|secret|arc|event|mystery)\b/.test(title)) return "premise";
+  if (/\b(race|species|bloodline|monster|monsters|creature|creatures|beast|beasts|demon|demons|aberration|anomaly|undead|fiend|ghost|spirit)\b/.test(title)) return "race";
+  if (/\b(premise|lore|history|timeline|backstory|plot|secret|arc|event|mystery|faction|guild|order|organization|cult|syndicate|clan|tribe|curse|ritual|incident|relationship|dynamic|overview)\b/.test(title)) return "premise";
+  if (/\b(location|place|city|town|room|building|world|realm|school|academy|district|region|estate|manor|village|forest|castle|base)\b/.test(title)) return "location";
 
-  if (alwaysActive || order <= 100) return "rules";
-  if (order >= 300 && order < 400) return "location";
-  if (order >= 400) return "premise";
-  return "character";
+  if (alwaysActive || (Number.isFinite(order) && order <= 100)) return "rules";
+
+  // Only classify as character if content clearly looks like an individual person profile
+  const charSignals = [
+    /\b(age|gender|pronouns)\s*:/i,
+    /\b(appearance|physical)\s*:/i,
+    /\b(personality|temperament|speech|voice)\s*:/i,
+  ].filter((rx) => rx.test(content)).length;
+
+  if (charSignals >= 2) return "character";
+
+  // Safe default: never misclassify generic lore as a speaking character
+  return "premise";
 }
 
 function convertV2LoreEntries(characterBook) {

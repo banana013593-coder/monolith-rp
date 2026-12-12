@@ -239,15 +239,26 @@ html, body {
   flex-shrink: 0;
 }
 
-.header-left, .header-right {
+.header-left {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex: 1 1 0;
   min-width: 0;
+  overflow: hidden;
+}
+
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .header-info {
+  flex: 1 1 0;
   min-width: 0;
+  overflow: hidden;
 }
 
 .header-title {
@@ -763,6 +774,31 @@ input:focus, textarea:focus {
 
   .sidebar-left { left: 0; }
   .sidebar-right { right: 0; }
+
+  .chat-header {
+    padding: 0 8px;
+    gap: 6px;
+  }
+
+  .header-left {
+    gap: 7px;
+  }
+
+  .header-right {
+    gap: 2px;
+  }
+
+  .chat-header .icon-btn {
+    width: 32px;
+    height: 32px;
+    font-size: 15px;
+  }
+
+  .chat-header .avatar-sm {
+    width: 30px;
+    height: 30px;
+    font-size: 12px;
+  }
 
   .message-row { gap: 8px; }
   .message-row .avatar { width: 32px; height: 32px; font-size: 12px; }
