@@ -395,6 +395,11 @@ html, body {
   transition: opacity 0.15s;
 }
 
+.chat-feed.is-generating .message-controls {
+  visibility: hidden;
+  pointer-events: none;
+}
+
 .message-row:hover .message-controls {
   opacity: 1;
 }

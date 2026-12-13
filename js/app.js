@@ -480,7 +480,25 @@ function renderChatFeed({ scrollToBottom = false } = {}) {
     return;
   }
 
+  feed.classList.toggle("is-generating", state.isGenerating);
+
   const prevScrollTop = feed.scrollTop;
+  let anchorMsgId = null;
+  let anchorOffset = 0;
+
+  if (!scrollToBottom && !state.autoScrollLocked) {
+    const feedRect = feed.getBoundingClientRect();
+    const rows = feed.querySelectorAll(".message-row[data-msg-id]");
+    for (const row of rows) {
+      const rect = row.getBoundingClientRect();
+      if (rect.bottom > feedRect.top + 4) {
+        anchorMsgId = row.dataset.msgId;
+        anchorOffset = rect.top - feedRect.top;
+        break;
+      }
+    }
+  }
+
   feed.innerHTML = "";
   const userName = persona?.name || "User";
 
@@ -585,7 +603,7 @@ function renderChatFeed({ scrollToBottom = false } = {}) {
     const controls = document.createElement("div");
     controls.className = "message-controls";
 
-    if (!state.isGenerating && state.editingMsgId !== msg.id) {
+    if (state.editingMsgId !== msg.id) {
       // Swipe switcher for assistant messages with > 1 swipe
       if (msg.role === "assistant" && msg.swipes.length > 1) {
         const nav = document.createElement("span");
@@ -685,6 +703,16 @@ function renderChatFeed({ scrollToBottom = false } = {}) {
   if (scrollToBottom || state.autoScrollLocked) {
     state.autoScrollLocked = true;
     feed.scrollTop = feed.scrollHeight;
+  } else if (anchorMsgId) {
+    const safeId = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(anchorMsgId) : anchorMsgId;
+    const anchorEl = feed.querySelector(`[data-msg-id="${safeId}"]`);
+    if (anchorEl) {
+      const newFeedTop = feed.getBoundingClientRect().top;
+      const newAnchorTop = anchorEl.getBoundingClientRect().top;
+      feed.scrollTop += newAnchorTop - newFeedTop - anchorOffset;
+    } else {
+      feed.scrollTop = prevScrollTop;
+    }
   } else {
     feed.scrollTop = prevScrollTop;
   }
@@ -956,7 +984,9 @@ async function runStreamForMessage(bot, chat, targetMsg, historySlice) {
     renderChatList();
     renderHeaderAndRightBar();
     renderChatFeed();
-    $("chat-input").focus();
+    if (!isMobile()) {
+      $("chat-input").focus({ preventScroll: true });
+    }
   }
 }
 
