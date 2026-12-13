@@ -14,9 +14,10 @@ const ttsState = {
   tempStreamUrl: null, // Revoked when a live MSE stream ends or stops
   activeKey: null,     // `${msgId}:${swipeIndex}` or `test:${ownerKey}`
   status: "idle",      // "idle" | "script" | "audio" | "playing"
+  turnInfo: "",        // e.g. "2/3" during multi-speaker playback
   abortController: null,
   showAllLore: false,
-  cache: new Map(),    // cacheKey -> blobUrl
+  cache: new Map(),    // cacheKey -> string[] (array of blobUrls)
 };
 
 function escapeHtml(str) {
@@ -25,6 +26,10 @@ function escapeHtml(str) {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+function escapeRegex(str) {
+  return String(str || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function simpleHash(str) {
@@ -36,24 +41,33 @@ function simpleHash(str) {
   return (h >>> 0).toString(36);
 }
 
-function getCacheUrl(key) {
-  if (!ttsState.cache.has(key)) return null;
-  const url = ttsState.cache.get(key);
-  ttsState.cache.delete(key);
-  ttsState.cache.set(key, url);
-  return url;
+function revokeUrlList(urls) {
+  if (!Array.isArray(urls)) return;
+  for (const url of urls) {
+    if (url) URL.revokeObjectURL(url);
+  }
 }
 
-function setCacheUrl(key, url) {
+function getCacheEntry(key) {
+  if (!ttsState.cache.has(key)) return null;
+  const urls = ttsState.cache.get(key);
+  ttsState.cache.delete(key);
+  ttsState.cache.set(key, urls);
+  return urls;
+}
+
+function setCacheEntry(key, urls) {
+  const list = Array.isArray(urls) ? urls.filter(Boolean) : [urls].filter(Boolean);
+  if (list.length === 0) return;
+
   if (ttsState.cache.has(key)) {
-    URL.revokeObjectURL(ttsState.cache.get(key));
+    revokeUrlList(ttsState.cache.get(key));
     ttsState.cache.delete(key);
   }
-  ttsState.cache.set(key, url);
+  ttsState.cache.set(key, list);
   while (ttsState.cache.size > MAX_CACHED_CLIPS) {
     const oldestKey = ttsState.cache.keys().next().value;
-    const oldestUrl = ttsState.cache.get(oldestKey);
-    URL.revokeObjectURL(oldestUrl);
+    revokeUrlList(ttsState.cache.get(oldestKey));
     ttsState.cache.delete(oldestKey);
   }
 }
@@ -63,6 +77,18 @@ function cleanupTempStreamUrl() {
     URL.revokeObjectURL(ttsState.tempStreamUrl);
     ttsState.tempStreamUrl = null;
   }
+}
+
+// Strips trailing lore metadata like "Utsuro — Appearance, Pale Shore Variant & Powers" -> "Utsuro"
+function extractCleanCharacterName(rawName) {
+  const raw = String(rawName || "").trim();
+  if (!raw) return "";
+  const cleaned = raw
+    .replace(/^\s*\[[^\]]+\]\s*/, "")
+    .replace(/^(character|npc|person)\s*:\s*/i, "")
+    .split(/\s*(?:—|–|\s-\s|\||:|\()\s*/)[0]
+    .trim();
+  return cleaned || raw;
 }
 
 // Extracts only spoken dialogue inside "..." or “...”
@@ -81,22 +107,30 @@ export function extractSpokenDialogueRegex(resolvedText) {
 function getVoicedRoster(bot) {
   const roster = [];
   if (bot?.voiceId?.trim()) {
+    const shortName = extractCleanCharacterName(bot.name);
     roster.push({
       id: `bot:${bot.id}`,
-      name: bot.name,
-      aliases: [bot.name],
+      name: shortName,
+      fullName: bot.name,
+      aliases: [...new Set([shortName, bot.name].filter(Boolean))],
       voiceId: bot.voiceId.trim(),
       isDefault: true,
     });
   }
   for (const piece of bot?.lore || []) {
     if (piece?.voiceId?.trim()) {
-      const aliases = [piece.name, ...(piece.keywords || [])]
-        .map((s) => String(s || "").trim())
-        .filter(Boolean);
+      const shortName = extractCleanCharacterName(piece.name);
+      const aliases = [
+        ...new Set(
+          [shortName, piece.name, ...(piece.keywords || [])]
+            .map((s) => String(s || "").trim())
+            .filter(Boolean)
+        ),
+      ];
       roster.push({
         id: `lore:${piece.id}`,
-        name: piece.name,
+        name: shortName,
+        fullName: piece.name,
         aliases,
         voiceId: piece.voiceId.trim(),
         isDefault: false,
@@ -106,22 +140,51 @@ function getVoicedRoster(bot) {
   return roster;
 }
 
+function containsWholeWord(haystack, needle) {
+  if (!haystack || !needle || needle.length < 2) return false;
+  if (/^[a-z0-9\s'-]+$/i.test(needle)) {
+    return new RegExp(`\\b${escapeRegex(needle)}\\b`, "i").test(haystack);
+  }
+  return haystack.includes(needle);
+}
+
 function matchVoiceIdForSpeaker(speakerName, roster, fallbackVoiceId) {
-  const clean = String(speakerName || "").trim().toLowerCase();
+  const clean = extractCleanCharacterName(speakerName).toLowerCase();
   if (!clean || clean === "default") return fallbackVoiceId;
 
-  for (const r of roster) {
+  // Check dedicated character lore entries before the main scenario/bot card
+  const ordered = [
+    ...roster.filter((r) => !r.isDefault),
+    ...roster.filter((r) => r.isDefault),
+  ];
+
+  // 1. Exact clean name match
+  for (const r of ordered) {
     if (r.name.toLowerCase() === clean) return r.voiceId;
   }
-  for (const r of roster) {
+  // 2. Exact alias or full lore title match
+  for (const r of ordered) {
     if (r.aliases.some((a) => a.toLowerCase() === clean)) return r.voiceId;
   }
-  for (const r of roster) {
+  // 3. Whole-word match against clean name or first name (e.g., "Akane" <-> "Akane Himawari")
+  for (const r of ordered) {
     const rLower = r.name.toLowerCase();
-    if (rLower.includes(clean) || clean.includes(rLower.split(/\s+/)[0])) {
+    const firstWord = rLower.split(/\s+/)[0];
+    if (
+      containsWholeWord(rLower, clean) ||
+      containsWholeWord(clean, rLower) ||
+      (firstWord.length >= 2 && containsWholeWord(clean, firstWord))
+    ) {
       return r.voiceId;
     }
   }
+  // 4. Whole-word match against explicit keywords/aliases
+  for (const r of ordered) {
+    if (r.aliases.some((a) => containsWholeWord(clean, a.toLowerCase()))) {
+      return r.voiceId;
+    }
+  }
+
   return fallbackVoiceId;
 }
 
@@ -185,11 +248,21 @@ async function runDialogueDirector({
     return null;
   }
 
-  const speakerNames = roster.map((r) => r.name);
+  const loreRoster = roster.filter((r) => !r.isDefault);
+  const botEntry = roster.find((r) => r.isDefault);
+  const castNames = (loreRoster.length > 0 ? loreRoster : roster).map((r) => r.name);
+  if (
+    loreRoster.length > 0 &&
+    botEntry &&
+    !castNames.some((n) => n.toLowerCase() === botEntry.name.toLowerCase())
+  ) {
+    castNames.push(botEntry.name);
+  }
+
   const castLine =
-    speakerNames.length > 0
-      ? `Voiced characters: ${speakerNames.join(", ")}.`
-      : `Main speaker: ${bot.name}.`;
+    castNames.length > 0
+      ? `Voiced characters: ${castNames.join(", ")}.`
+      : `Main speaker: ${extractCleanCharacterName(bot.name)}.`;
 
   const messages = [
     {
@@ -197,9 +270,14 @@ async function runDialogueDirector({
       content:
         `Extract ONLY spoken dialogue (lines in quotes) from this roleplay message for Fish Audio TTS.\n` +
         `${castLine}\n` +
-        `Return ONLY a JSON array of objects in chronological order:\n` +
-        `[{"speaker":"exact name or default","cue":"1-4 subtle tone words from surrounding actions or empty","text":"exact spoken words"}]\n` +
-        `Never include narration or inner thoughts. Keep cues grounded, never melodramatic. JSON only.`,
+        `Rules:\n` +
+        `- Identify WHO speaks each quoted line from surrounding narration, action beats, and dialogue tags.\n` +
+        `- Use the exact character name from the list above for "speaker" (use "default" ONLY if the speaker is not in the list).\n` +
+        `- Keep lines in exact chronological order. When different characters speak in the same message, attribute each line to its actual speaker.\n` +
+        `- Never include narration or unspoken inner thoughts.\n` +
+        `- Put 1-4 grounded tone words in "cue" from surrounding actions (or "" if neutral).\n` +
+        `Return ONLY a JSON array:\n` +
+        `[{"speaker":"exact name or default","cue":"tone words or empty","text":"exact spoken words"}]`,
     },
     {
       role: "user",
@@ -207,13 +285,13 @@ async function runDialogueDirector({
     },
   ];
 
-  // Skip DeepInfra provider lock so fast utility models (Gemini Flash-Lite, GPT-4o-mini, etc.) route freely
+  // Skip DeepInfra provider lock so fast utility models (Gemini Flash-Lite, DeepSeek, etc.) route freely
   const raw = await requestCompletion({
     apiKey: settings.apiKey,
     model,
     messages,
     temperature: 0.2,
-    maxTokens: 1024,
+    maxTokens: 1536,
     useProviderOrder: false,
     signal,
   });
@@ -232,56 +310,40 @@ async function runDialogueDirector({
   return lines.length > 0 ? lines : null;
 }
 
-function buildFishRequestPayload(directedLines, roster, fallbackVoiceId) {
-  const resolvedTurns = directedLines.map((line) => ({
-    voiceId: matchVoiceIdForSpeaker(line.speaker, roster, fallbackVoiceId),
-    cue: line.cue,
-    text: line.text,
-  }));
-
-  const uniqueVoiceIds = [];
-  for (const turn of resolvedTurns) {
-    if (!uniqueVoiceIds.includes(turn.voiceId)) {
-      uniqueVoiceIds.push(turn.voiceId);
+// Groups consecutive lines spoken by the same voiceId into isolated single-speaker turns
+function groupTurnsByVoice(directedLines, roster, fallbackVoiceId) {
+  const turns = [];
+  for (const line of directedLines) {
+    const voiceId = matchVoiceIdForSpeaker(line.speaker, roster, fallbackVoiceId);
+    const prev = turns[turns.length - 1];
+    if (prev && prev.voiceId === voiceId) {
+      prev.lines.push({ cue: line.cue, text: line.text });
+    } else {
+      turns.push({
+        voiceId,
+        speaker: line.speaker,
+        lines: [{ cue: line.cue, text: line.text }],
+      });
     }
   }
+  return turns;
+}
 
-  if (uniqueVoiceIds.length === 1) {
-    const script = resolvedTurns
-      .map((t) => (t.cue ? `[${t.cue}] ${t.text}` : t.text))
-      .join("\n");
-
-    return {
-      text: script,
-      reference_id: uniqueVoiceIds[0],
-      format: "mp3",
-      latency: "normal",
-      normalize: true,
-    };
-  }
-
-  const parts = resolvedTurns.map((t) => {
-    const spkIdx = uniqueVoiceIds.indexOf(t.voiceId);
-    const cuePart = t.cue ? `[${t.cue}] ` : "";
-    return `<|speaker:${spkIdx}|>${cuePart}${t.text}`;
-  });
+function buildSingleTurnFishPayload(turn) {
+  const script = turn.lines
+    .map((l) => (l.cue ? `[${l.cue}] ${l.text}` : l.text))
+    .join("\n");
 
   return {
-    text: parts.join("\n"),
-    reference_id: uniqueVoiceIds,
+    text: script,
+    reference_id: turn.voiceId,
     format: "mp3",
     latency: "normal",
     normalize: true,
   };
 }
 
-async function streamAndPlayFishAudio({
-  settings,
-  payload,
-  activeKey,
-  cacheKey,
-  signal,
-}) {
+async function requestFishAudioResponse({ settings, payload, signal }) {
   const apiKey = settings?.fishApiKey?.trim();
   if (!apiKey) {
     throw new Error("Missing Fish Audio API Key. Add it in API & Backup Settings.");
@@ -326,30 +388,169 @@ async function streamAndPlayFishAudio({
     throw new Error(`Fish Audio Error: ${detail}`);
   }
 
+  return res;
+}
+
+async function fetchFishAudioBlob({ settings, payload, signal }) {
+  const res = await requestFishAudioResponse({ settings, payload, signal });
+  const blob = await res.blob();
+  if (!blob || blob.size === 0) {
+    throw new Error("Fish Audio returned empty audio.");
+  }
+  return URL.createObjectURL(blob);
+}
+
+function playAudioTurnOnElement(audio, url, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+
+    const cleanup = () => {
+      audio.onended = null;
+      audio.onerror = null;
+      signal?.removeEventListener("abort", onAbort);
+    };
+
+    const onAbort = () => {
+      cleanup();
+      audio.pause();
+      resolve();
+    };
+
+    signal?.addEventListener("abort", onAbort, { once: true });
+
+    audio.onended = () => {
+      cleanup();
+      resolve();
+    };
+
+    audio.onerror = () => {
+      cleanup();
+      reject(new Error("Audio playback error"));
+    };
+
+    audio.src = url;
+    const playPromise = audio.play();
+    if (playPromise && typeof playPromise.catch === "function") {
+      playPromise.catch((err) => {
+        cleanup();
+        if (err.name === "AbortError") {
+          resolve();
+        } else {
+          reject(err);
+        }
+      });
+    }
+  });
+}
+
+// Multi-speaker playback: sends isolated single-speaker requests per turn to prevent Fish Audio voice bleed
+async function playMultiTurnFishAudio({
+  settings,
+  turns,
+  activeKey,
+  cacheKey,
+  signal,
+  audio,
+}) {
+  const generatedUrls = new Array(turns.length).fill(null);
+
+  // Sequential background prefetch: 1 request in flight at a time (safe for s3-pro-free),
+  // downloading Turn N+1 while Turn N is already speaking aloud.
+  let chain = Promise.resolve();
+  const turnPromises = turns.map((turn, idx) => {
+    const p = chain.then(async () => {
+      if (signal.aborted) return null;
+      const payload = buildSingleTurnFishPayload(turn);
+      const url = await fetchFishAudioBlob({ settings, payload, signal });
+      if (signal.aborted) {
+        URL.revokeObjectURL(url);
+        return null;
+      }
+      generatedUrls[idx] = url;
+      return url;
+    });
+    chain = p.catch(() => {});
+    return p;
+  });
+
+  ttsState.audioEl = audio;
+  let committedToCache = false;
+
+  try {
+    for (let i = 0; i < turns.length; i++) {
+      if (signal.aborted || ttsState.activeKey !== activeKey) return;
+
+      if (!generatedUrls[i]) {
+        ttsState.status = "audio";
+        ttsState.turnInfo = `${i + 1}/${turns.length}`;
+        refreshTtsButtons();
+      }
+
+      const url = await turnPromises[i];
+      if (!url || signal.aborted || ttsState.activeKey !== activeKey) return;
+
+      ttsState.status = "playing";
+      ttsState.turnInfo = `${i + 1}/${turns.length}`;
+      refreshTtsButtons();
+
+      await playAudioTurnOnElement(audio, url, signal);
+    }
+
+    if (!signal.aborted && generatedUrls.every(Boolean)) {
+      setCacheEntry(cacheKey, generatedUrls);
+      committedToCache = true;
+    }
+  } finally {
+    if (!committedToCache) {
+      await Promise.allSettled(turnPromises);
+      revokeUrlList(generatedUrls);
+    }
+  }
+
+  if (!signal.aborted && ttsState.activeKey === activeKey) {
+    ttsState.abortController = null;
+    ttsState.audioEl = null;
+    ttsState.activeKey = null;
+    ttsState.status = "idle";
+    ttsState.turnInfo = "";
+    refreshTtsButtons();
+  }
+}
+
+// Single-speaker live MSE streaming path (with Blob fallback for Safari/iOS)
+async function streamAndPlayFishAudio({
+  settings,
+  payload,
+  activeKey,
+  cacheKey,
+  signal,
+  audio,
+}) {
+  const res = await requestFishAudioResponse({ settings, payload, signal });
+
   const canStreamMse =
     Boolean(res.body) &&
     typeof MediaSource !== "undefined" &&
     MediaSource.isTypeSupported("audio/mpeg");
 
-  // Fallback for Safari/iOS where audio/mpeg MediaSource isn't supported
   if (!canStreamMse) {
     const blob = await res.blob();
     if (!blob || blob.size === 0) {
       throw new Error("Fish Audio returned empty audio.");
     }
     const blobUrl = URL.createObjectURL(blob);
-    setCacheUrl(cacheKey, blobUrl);
+    setCacheEntry(cacheKey, [blobUrl]);
     if (!signal.aborted && ttsState.activeKey === activeKey) {
-      ttsState.abortController = null;
-      playBlobUrl(blobUrl, activeKey);
+      await playCachedEntry([blobUrl], activeKey, audio);
     }
     return;
   }
 
-  // Live streaming path: play incoming MP3 chunks immediately while recording full clip for cache
   const mediaSource = new MediaSource();
   const streamUrl = URL.createObjectURL(mediaSource);
-  const audio = new Audio();
   audio.src = streamUrl;
   audio.load();
 
@@ -369,6 +570,7 @@ async function streamAndPlayFishAudio({
       ttsState.audioEl = null;
       ttsState.activeKey = null;
       ttsState.status = "idle";
+      ttsState.turnInfo = "";
       refreshTtsButtons();
     }
   };
@@ -421,6 +623,7 @@ async function streamAndPlayFishAudio({
             if (!playbackStarted && !signal.aborted && ttsState.audioEl === audio) {
               playbackStarted = true;
               ttsState.status = "playing";
+              ttsState.turnInfo = "";
               refreshTtsButtons();
               audio.play().catch((playErr) => {
                 if (playErr.name === "AbortError") return;
@@ -432,6 +635,7 @@ async function streamAndPlayFishAudio({
                 if (ttsState.audioEl === audio) {
                   ttsState.status = "idle";
                   ttsState.activeKey = null;
+                  ttsState.turnInfo = "";
                   refreshTtsButtons();
                 }
               });
@@ -477,9 +681,8 @@ async function streamAndPlayFishAudio({
   streamFinished = true;
   pumpQueue();
 
-  // Store completed clip in session cache for instant zero-cost replays
   const fullBlob = new Blob(allChunks, { type: "audio/mpeg" });
-  setCacheUrl(cacheKey, URL.createObjectURL(fullBlob));
+  setCacheEntry(cacheKey, [URL.createObjectURL(fullBlob)]);
   ttsState.abortController = null;
 }
 
@@ -496,6 +699,7 @@ export function refreshTtsButtons() {
     const key = btn.dataset.ttsKey;
     const isThis = key && key === ttsState.activeKey;
     const st = isThis ? ttsState.status : "idle";
+    const turnSuffix = isThis && ttsState.turnInfo ? ` (${ttsState.turnInfo})` : "";
     const isBusy = st === "script" || st === "audio";
 
     btn.classList.toggle("is-loading", isBusy);
@@ -503,12 +707,12 @@ export function refreshTtsButtons() {
 
     if (st === "script") {
       btn.textContent = "⏳ Script...";
-      btn.title = "Extracting dialogue & tone — click to cancel";
+      btn.title = "Extracting dialogue & speakers — click to cancel";
     } else if (st === "audio") {
-      btn.textContent = "⏳ Audio...";
-      btn.title = "Streaming audio from Fish Audio — click to cancel";
+      btn.textContent = `⏳ Audio${turnSuffix}...`;
+      btn.title = "Generating audio from Fish Audio — click to cancel";
     } else if (st === "playing") {
-      btn.textContent = "⏹ Stop";
+      btn.textContent = `⏹ Stop${turnSuffix}`;
       btn.title = "Stop audio playback";
     } else {
       btn.textContent = "🔊 Voice";
@@ -547,39 +751,38 @@ export function stopActiveAudio() {
   cleanupTempStreamUrl();
   ttsState.activeKey = null;
   ttsState.status = "idle";
+  ttsState.turnInfo = "";
   refreshTtsButtons();
 }
 
-function playBlobUrl(blobUrl, activeKey) {
-  const audio = new Audio(blobUrl);
+async function playCachedEntry(urls, activeKey, audio) {
+  const controller = new AbortController();
+  ttsState.abortController = controller;
   ttsState.audioEl = audio;
   ttsState.activeKey = activeKey;
   ttsState.status = "playing";
-  refreshTtsButtons();
 
-  audio.onended = () => {
-    if (ttsState.audioEl === audio) {
+  try {
+    for (let i = 0; i < urls.length; i++) {
+      if (controller.signal.aborted || ttsState.activeKey !== activeKey) return;
+      ttsState.turnInfo = urls.length > 1 ? `${i + 1}/${urls.length}` : "";
+      refreshTtsButtons();
+      await playAudioTurnOnElement(audio, urls[i], controller.signal);
+    }
+  } catch (err) {
+    if (err.name !== "AbortError") {
+      ttsState.ctx?.showToast(`Playback blocked: ${err.message}`);
+    }
+  } finally {
+    if (ttsState.activeKey === activeKey) {
+      ttsState.abortController = null;
       ttsState.audioEl = null;
       ttsState.activeKey = null;
       ttsState.status = "idle";
+      ttsState.turnInfo = "";
       refreshTtsButtons();
     }
-  };
-  audio.onerror = () => {
-    if (ttsState.audioEl === audio) {
-      ttsState.audioEl = null;
-      ttsState.activeKey = null;
-      ttsState.status = "idle";
-      refreshTtsButtons();
-      ttsState.ctx?.showToast("Audio playback error");
-    }
-  };
-
-  audio.play().catch((err) => {
-    if (err.name === "AbortError") return;
-    stopActiveAudio();
-    ttsState.ctx?.showToast(`Playback blocked: ${err.message}`);
-  });
+  }
 }
 
 export async function toggleMessageVoice(msg) {
@@ -630,15 +833,19 @@ export async function toggleMessageVoice(msg) {
     `${resolved}||${rosterSig}`
   )}`;
 
-  const cachedUrl = getCacheUrl(cacheKey);
-  if (cachedUrl) {
-    playBlobUrl(cachedUrl, activeKey);
+  // Create one Audio element synchronously on user tap and reuse it across turns for mobile safety
+  const audio = new Audio();
+
+  const cachedUrls = getCacheEntry(cacheKey);
+  if (cachedUrls) {
+    await playCachedEntry(cachedUrls, activeKey, audio);
     return;
   }
 
   const controller = new AbortController();
   ttsState.abortController = controller;
   ttsState.activeKey = activeKey;
+  ttsState.turnInfo = "";
   ttsState.status = useDirector && settings.apiKey?.trim() ? "script" : "audio";
   refreshTtsButtons();
 
@@ -671,17 +878,32 @@ export async function toggleMessageVoice(msg) {
       }));
     }
 
+    const turns = groupTurnsByVoice(directedLines, roster, fallbackVoiceId);
+    console.debug("[Monolith TTS] Speaker turns:", turns);
+
     ttsState.status = "audio";
+    ttsState.turnInfo = turns.length > 1 ? `1/${turns.length}` : "";
     refreshTtsButtons();
 
-    const payload = buildFishRequestPayload(directedLines, roster, fallbackVoiceId);
-    await streamAndPlayFishAudio({
-      settings,
-      payload,
-      activeKey,
-      cacheKey,
-      signal: controller.signal,
-    });
+    if (turns.length === 1) {
+      await streamAndPlayFishAudio({
+        settings,
+        payload: buildSingleTurnFishPayload(turns[0]),
+        activeKey,
+        cacheKey,
+        signal: controller.signal,
+        audio,
+      });
+    } else {
+      await playMultiTurnFishAudio({
+        settings,
+        turns,
+        activeKey,
+        cacheKey,
+        signal: controller.signal,
+        audio,
+      });
+    }
   } catch (err) {
     ttsState.abortController = null;
     if (err.name === "AbortError") {
@@ -715,17 +937,19 @@ async function testSingleVoice(ownerKey, voiceId, charName) {
     return;
   }
 
+  const audio = new Audio();
   const fishModel = settings.fishModel?.trim() || "drama-3";
   const cacheKey = `test:${fishModel}:${cleanId}`;
-  const cachedUrl = getCacheUrl(cacheKey);
-  if (cachedUrl) {
-    playBlobUrl(cachedUrl, testKey);
+  const cachedUrls = getCacheEntry(cacheKey);
+  if (cachedUrls) {
+    await playCachedEntry(cachedUrls, testKey, audio);
     return;
   }
 
   const controller = new AbortController();
   ttsState.abortController = controller;
   ttsState.activeKey = testKey;
+  ttsState.turnInfo = "";
   ttsState.status = "audio";
   refreshTtsButtons();
 
@@ -741,6 +965,7 @@ async function testSingleVoice(ownerKey, voiceId, charName) {
       activeKey: testKey,
       cacheKey,
       signal: controller.signal,
+      audio,
     });
   } catch (err) {
     ttsState.abortController = null;
