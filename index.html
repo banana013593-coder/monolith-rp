@@ -368,6 +368,7 @@
             <button type="button" id="btn-gist-push" class="btn btn-secondary btn-sm">↑ Push to Cloud</button>
             <button type="button" id="btn-gist-pull" class="btn btn-secondary btn-sm">↓ Pull from Cloud</button>
           </div>
+          <div id="gist-last-sync" class="sync-status-badge">Last action on this device: None yet</div>
           <small class="hint">Syncs bots, chats, lore, memory blocks, and personas across phone &amp; laptop.</small>
         </div>
         <hr class="divider" />
@@ -540,7 +541,7 @@
       <div class="modal-header gallery-modal-header">
         <div class="gallery-header-title-wrap">
           <h3>Reference Gallery</h3>
-          <small id="gallery-modal-sub" class="hint" style="margin-top:1px;">Swipe left or right · Tap image to zoom</small>
+          <small id="gallery-modal-sub" class="hint" style="margin-top:1px;">Tap image for next variant · Swipe left/right for next entry</small>
         </div>
         <div class="gallery-header-actions">
           <button type="button" id="btn-gallery-manage" class="btn btn-secondary btn-sm">Edit</button>
@@ -548,17 +549,17 @@
         </div>
       </div>
 
-      <!-- Compact Horizontal Quick-Jump Pill Strip -->
-      <div id="gallery-pill-strip" class="gallery-pill-strip"></div>
+      <!-- Collapsible Group Selector: Active Lore / Inactive Lore / Persona -->
+      <div id="gallery-groups" class="gallery-groups"></div>
 
       <!-- Shared hidden file input for placeholder cards & Edit mode -->
       <input type="file" id="gallery-file-input" accept="image/*" multiple hidden />
 
-      <!-- VIEW MODE: Continuous Horizontal Swipe Carousel -->
+      <!-- VIEW MODE: Group-Scoped Horizontal Swipe Carousel (1 Slide per Entry) -->
       <div id="gallery-carousel-view" class="gallery-carousel-view">
-        <button type="button" id="gallery-prev-btn" class="icon-btn gallery-nav-btn gallery-nav-prev" title="Previous slide">◀</button>
+        <button type="button" id="gallery-prev-btn" class="icon-btn gallery-nav-btn gallery-nav-prev" title="Previous entry">◀</button>
         <div id="gallery-carousel" class="gallery-carousel"></div>
-        <button type="button" id="gallery-next-btn" class="icon-btn gallery-nav-btn gallery-nav-next" title="Next slide">▶</button>
+        <button type="button" id="gallery-next-btn" class="icon-btn gallery-nav-btn gallery-nav-next" title="Next entry">▶</button>
         <div id="gallery-slide-counter" class="gallery-slide-counter hidden">1 / 1</div>
       </div>
 
@@ -573,7 +574,7 @@
 
         <div class="gallery-viewer-header">
           <div>
-            <div id="gallery-selected-name" class="gallery-selected-name">Select a character</div>
+            <div id="gallery-selected-name" class="gallery-selected-name">Select an entry</div>
             <small id="gallery-selected-meta" class="hint" style="margin-top:0;"></small>
           </div>
           <button type="button" id="btn-gallery-upload" class="btn btn-primary btn-sm">+ Upload Images</button>

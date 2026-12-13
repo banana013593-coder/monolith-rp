@@ -988,6 +988,30 @@ function openPersonaModal(persona = null) {
   $("modal-persona").classList.remove("hidden");
 }
 
+function formatLastSyncText(settings) {
+  const action = settings?.lastSyncAction;
+  const ts = Number(settings?.lastSyncAt) || 0;
+  if (!action || !ts) {
+    return "Last action on this device: None yet";
+  }
+  const verb = action === "push" ? "Pushed to Cloud" : "Pulled from Cloud";
+  const when = new Date(ts).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  return `Last action on this device: ${verb} · ${when}`;
+}
+
+function renderSyncStatus() {
+  const el = $("gist-last-sync");
+  if (!el) return;
+  el.textContent = formatLastSyncText(state.settings);
+  el.classList.toggle("is-push", state.settings?.lastSyncAction === "push");
+  el.classList.toggle("is-pull", state.settings?.lastSyncAction === "pull");
+}
+
 function openSettingsModal() {
   $("setting-api-key").value = state.settings.apiKey || "";
   $("setting-chat-model").value = state.settings.chatModel || "";
@@ -1000,6 +1024,7 @@ function openSettingsModal() {
   $("setting-fish-proxy-url").value = state.settings.fishProxyUrl || "";
   $("setting-tts-director-model").value = state.settings.ttsDirectorModel || "";
   $("setting-tts-use-director").checked = state.settings.ttsUseDirector !== false;
+  renderSyncStatus();
   $("modal-settings").classList.remove("hidden");
 }
 
@@ -1863,6 +1888,17 @@ $("btn-force-summarize").onclick = async () => {
 $("btn-gist-push").onclick = async () => {
  const token = $("setting-gist-token").value.trim();
  const gistId = $("setting-gist-id").value.trim();
+ if (!token) {
+   showToast("Enter a GitHub Token (with 'gist' scope) first");
+   return;
+ }
+
+ const lastReminder = formatLastSyncText(state.settings);
+ const warningMsg = gistId
+   ? `PUSH TO CLOUD?\n\nThis will OVERWRITE your GitHub Gist cloud backup with THIS device's current data.\n\n${lastReminder}\n\nProceed with Push?`
+   : `PUSH TO CLOUD?\n\nThis will create a new private GitHub Gist backup from THIS device's current data.\n\n${lastReminder}\n\nProceed with Push?`;
+ if (!confirm(warningMsg)) return;
+
  const btn = $("btn-gist-push");
  btn.disabled = true;
  btn.textContent = "Pushing...";
@@ -1873,7 +1909,10 @@ $("btn-gist-push").onclick = async () => {
      ...state.settings,
      gistToken: token,
      gistId: savedId,
+     lastSyncAction: "push",
+     lastSyncAt: Date.now(),
    });
+   renderSyncStatus();
    showToast("Pushed backup to private GitHub Gist");
  } catch (err) {
    showToast(err.message);
@@ -1886,6 +1925,16 @@ $("btn-gist-push").onclick = async () => {
 $("btn-gist-pull").onclick = async () => {
  const token = $("setting-gist-token").value.trim();
  const gistId = $("setting-gist-id").value.trim();
+ if (!token || !gistId) {
+   showToast("Both GitHub Token and Gist ID are required to pull");
+   return;
+ }
+
+ const lastReminder = formatLastSyncText(state.settings);
+ const warningMsg =
+   `PULL FROM CLOUD?\n\nThis will OVERWRITE this device's local bots, chats, personas, and settings with your GitHub Gist backup. Any unsynced changes on this device may be lost.\n\n${lastReminder}\n\nProceed with Pull?`;
+ if (!confirm(warningMsg)) return;
+
  const btn = $("btn-gist-pull");
  btn.disabled = true;
  btn.textContent = "Pulling...";
@@ -1895,7 +1944,10 @@ $("btn-gist-pull").onclick = async () => {
      ...(await getSettings()),
      gistToken: token,
      gistId,
+     lastSyncAction: "pull",
+     lastSyncAt: Date.now(),
    });
+   renderSyncStatus();
    state.bots = await getAllBots();
    state.personas = await getAllPersonas();
    if (state.bots.length > 0) {

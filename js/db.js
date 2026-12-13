@@ -13,6 +13,8 @@ const DEFAULT_SETTINGS = {
   fishProxyUrl: "",
   ttsDirectorModel: "",
   ttsUseDirector: true,
+  lastSyncAction: "",
+  lastSyncAt: 0,
 };
 
 let dbPromise = null;
@@ -189,6 +191,8 @@ export async function exportDatabase(includeApiKey = false) {
     exportedSettings.fishApiKey = "";
   }
   exportedSettings.gistToken = ""; // Never export or push GitHub PAT
+  exportedSettings.lastSyncAction = ""; // Keep last sync reminder local per device
+  exportedSettings.lastSyncAt = 0;
 
   return {
     app: "MonolithRP",
@@ -215,6 +219,8 @@ export async function importDatabase(jsonData) {
     fishProxyUrl: jsonData.settings?.fishProxyUrl || currentSettings.fishProxyUrl || "",
     gistToken: currentSettings.gistToken || "",
     gistId: jsonData.settings?.gistId || currentSettings.gistId || "",
+    lastSyncAction: currentSettings.lastSyncAction || "",
+    lastSyncAt: currentSettings.lastSyncAt || 0,
   };
   await saveSettings(mergedSettings);
 
