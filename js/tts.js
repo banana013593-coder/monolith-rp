@@ -80,7 +80,7 @@ function cleanupTempStreamUrl() {
 }
 
 // Strips trailing lore metadata like "Utsuro — Appearance, Pale Shore Variant & Powers" -> "Utsuro"
-function extractCleanCharacterName(rawName) {
+export function extractCleanCharacterName(rawName) {
   const raw = String(rawName || "").trim();
   if (!raw) return "";
   const cleaned = raw
@@ -104,7 +104,7 @@ export function extractSpokenDialogueRegex(resolvedText) {
   return matches;
 }
 
-function getVoicedRoster(bot) {
+export function getVoicedRoster(bot) {
   const roster = [];
   if (bot?.voiceId?.trim()) {
     const shortName = extractCleanCharacterName(bot.name);
@@ -148,7 +148,7 @@ function containsWholeWord(haystack, needle) {
   return haystack.includes(needle);
 }
 
-function matchVoiceIdForSpeaker(speakerName, roster, fallbackVoiceId) {
+export function matchVoiceIdForSpeaker(speakerName, roster, fallbackVoiceId) {
   const clean = extractCleanCharacterName(speakerName).toLowerCase();
   if (!clean || clean === "default") return fallbackVoiceId;
 
@@ -973,6 +973,129 @@ async function testSingleVoice(ownerKey, voiceId, charName) {
       ctx?.showToast(err.message || `Test failed for ${charName}`);
     }
     stopActiveAudio();
+  }
+}
+
+// --- VN MODE HELPERS (DIRECTOR, AUTO-VOICE & BACKGROUND PREFETCH) ---
+
+const vnPrefetchInFlight = new Map(); // cacheKey -> Promise<string|null>
+
+export async function analyzeDialogueForVn({
+  resolvedMessage,
+  castNames,
+  bot,
+  chat,
+  settings,
+  signal,
+}) {
+  const pseudoRoster = (castNames || []).map((name, idx) => ({
+    id: `vn:${idx}`,
+    name,
+    voiceId: "vn",
+    isDefault: false,
+  }));
+  return runDialogueDirector({
+    resolvedMessage,
+    roster: pseudoRoster,
+    bot,
+    settings,
+    chat,
+    signal,
+  });
+}
+
+export async function prefetchVnBeatAudio({ cacheKey, voiceId, cue, text, settings }) {
+  const cleanText = cleanSpokenText(text);
+  if (!cleanText || !voiceId || !settings?.fishApiKey?.trim()) return null;
+
+  const cached = getCacheEntry(cacheKey);
+  if (cached?.[0]) return cached[0];
+  if (vnPrefetchInFlight.has(cacheKey)) return vnPrefetchInFlight.get(cacheKey);
+
+  const payload = buildSingleTurnFishPayload({
+    voiceId,
+    lines: [{ cue: cleanCue(cue), text: cleanText }],
+  });
+
+  const promise = fetchFishAudioBlob({ settings, payload })
+    .then((url) => {
+      setCacheEntry(cacheKey, [url]);
+      return url;
+    })
+    .catch(() => null)
+    .finally(() => {
+      vnPrefetchInFlight.delete(cacheKey);
+    });
+
+  vnPrefetchInFlight.set(cacheKey, promise);
+  return promise;
+}
+
+export async function playVnBeatAudio({
+  cacheKey,
+  voiceId,
+  cue,
+  text,
+  settings,
+  onStatusChange,
+}) {
+  const cleanText = cleanSpokenText(text);
+  if (!cleanText || !voiceId || !settings?.fishApiKey?.trim()) return false;
+
+  stopActiveAudio();
+
+  const controller = new AbortController();
+  const activeKey = `vn:${cacheKey}`;
+  const audio = new Audio();
+  ttsState.abortController = controller;
+  ttsState.activeKey = activeKey;
+  ttsState.audioEl = audio;
+  ttsState.turnInfo = "";
+
+  try {
+    let url = getCacheEntry(cacheKey)?.[0] || null;
+
+    if (!url && vnPrefetchInFlight.has(cacheKey)) {
+      ttsState.status = "audio";
+      onStatusChange?.("loading");
+      url = await vnPrefetchInFlight.get(cacheKey);
+    }
+
+    if (controller.signal.aborted || ttsState.activeKey !== activeKey) return false;
+
+    if (!url) {
+      ttsState.status = "audio";
+      onStatusChange?.("loading");
+      const payload = buildSingleTurnFishPayload({
+        voiceId,
+        lines: [{ cue: cleanCue(cue), text: cleanText }],
+      });
+      url = await fetchFishAudioBlob({ settings, payload, signal: controller.signal });
+      if (controller.signal.aborted || ttsState.activeKey !== activeKey) {
+        URL.revokeObjectURL(url);
+        return false;
+      }
+      setCacheEntry(cacheKey, [url]);
+    }
+
+    ttsState.status = "playing";
+    onStatusChange?.("playing");
+    await playAudioTurnOnElement(audio, url, controller.signal);
+    return true;
+  } catch (err) {
+    if (err.name !== "AbortError") {
+      ttsState.ctx?.showToast(err.message || "Voice playback failed");
+    }
+    return false;
+  } finally {
+    if (ttsState.activeKey === activeKey) {
+      ttsState.abortController = null;
+      ttsState.audioEl = null;
+      ttsState.activeKey = null;
+      ttsState.status = "idle";
+      ttsState.turnInfo = "";
+      onStatusChange?.("idle");
+    }
   }
 }
 

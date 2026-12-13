@@ -1,5 +1,5 @@
 const DB_NAME = "MonolithRP_DB";
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 const DEFAULT_SETTINGS = {
   id: "global",
@@ -15,6 +15,8 @@ const DEFAULT_SETTINGS = {
   ttsUseDirector: true,
   lastSyncAction: "",
   lastSyncAt: 0,
+  vnAutoVoice: true,
+  vnTextSpeed: "normal",
 };
 
 let dbPromise = null;
@@ -40,6 +42,9 @@ function openDB() {
       }
       if (!db.objectStoreNames.contains("gallery")) {
         db.createObjectStore("gallery", { keyPath: "ownerKey" });
+      }
+      if (!db.objectStoreNames.contains("vnAssets")) {
+        db.createObjectStore("vnAssets", { keyPath: "key" });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -105,9 +110,14 @@ export async function deleteBotAndChats(botId) {
   const bot = await tx("bots", "readonly", (s) => s.get(botId));
   await tx("bots", "readwrite", (s) => s.delete(botId));
   await deleteGallery(`bot:${botId}`);
+  await deleteVnAsset(`char:bot:${botId}`);
+  await deleteVnAsset(`bgs:${botId}`);
   if (Array.isArray(bot?.lore)) {
     for (const piece of bot.lore) {
-      if (piece?.id) await deleteGallery(`lore:${piece.id}`);
+      if (piece?.id) {
+        await deleteGallery(`lore:${piece.id}`);
+        await deleteVnAsset(`char:lore:${piece.id}`);
+      }
     }
   }
   const chats = await getChatsByBot(botId);
@@ -149,6 +159,7 @@ export async function saveChat(chat) {
       pinnedLoreIds: [],
       disabledLoreIds: [],
       fallbackMode: "inherit",
+      vnBackgroundId: "",
     },
     createdAt: now,
     ...chat,
@@ -328,12 +339,33 @@ export async function deleteGallery(ownerKey) {
   await tx("gallery", "readwrite", (s) => s.delete(ownerKey));
 }
 
+// --- P5R VN ASSETS (LOCAL ONLY — EXCLUDED FROM GIST) ---
+export async function getVnAsset(key) {
+  const rec = await tx("vnAssets", "readonly", (s) => s.get(key));
+  return rec || null;
+}
+
+export async function getAllVnAssets() {
+  return tx("vnAssets", "readonly", (s) => s.getAll());
+}
+
+export async function saveVnAsset(record) {
+  const payload = { ...record, updatedAt: Date.now() };
+  await tx("vnAssets", "readwrite", (s) => s.put(payload));
+  return payload;
+}
+
+export async function deleteVnAsset(key) {
+  await tx("vnAssets", "readwrite", (s) => s.delete(key));
+}
+
 export async function exportGalleryPack() {
   return {
     app: "MonolithRP_Gallery",
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
     entries: await getAllGalleries(),
+    vnAssets: await getAllVnAssets(),
   };
 }
 
@@ -346,6 +378,19 @@ export async function importGalleryPack(jsonData) {
     if (entry?.ownerKey && Array.isArray(entry.images)) {
       await tx("gallery", "readwrite", (s) => s.put(entry));
       count += entry.images.length;
+    }
+  }
+  if (Array.isArray(jsonData.vnAssets)) {
+    for (const asset of jsonData.vnAssets) {
+      if (asset?.key) {
+        await tx("vnAssets", "readwrite", (s) => s.put(asset));
+        if (Array.isArray(asset.items)) count += asset.items.length;
+        else {
+          if (asset.face1) count++;
+          if (asset.face2) count++;
+          if (asset.fullBody) count++;
+        }
+      }
     }
   }
   return count;

@@ -16,6 +16,7 @@ import {
   pushToGist, 
   pullFromGist,
   deleteGallery,
+  deleteVnAsset,
   exportGalleryPack,
   importGalleryPack,
 } from "./db.js";
@@ -37,6 +38,15 @@ import {
   stopActiveAudio,
   refreshTtsButtons,
 } from "./tts.js";
+
+import {
+  initVn,
+  toggleVnMode,
+  isVnModeActive,
+  syncVnFromApp,
+  notifyVnStreamStart,
+  notifyVnStreamEnd,
+} from "./vn.js";
 
 import {
   SUMMARY_TRIGGER_COUNT,
@@ -441,15 +451,18 @@ function renderHeaderAndRightBar() {
     $("active-bot-name").textContent = bot.name;
     $("active-chat-meta").textContent = chat ? chat.title : "No active chat";
     $("btn-edit-active-bot").classList.remove("hidden");
+    $("btn-toggle-vn").classList.remove("hidden");
     $("btn-open-gallery").classList.remove("hidden");
     $("btn-open-voices").classList.remove("hidden");
   } else {
     renderAvatarEl($("active-bot-avatar"), "", "?");
     $("active-bot-name").textContent = "No Bot Selected";
     $("active-chat-meta").textContent = "Create or select a bot to begin";
+    $("btn-toggle-vn").classList.add("hidden");
     $("btn-edit-active-bot").classList.add("hidden");
     $("btn-open-gallery").classList.add("hidden");
     $("btn-open-voices").classList.add("hidden");
+    if (isVnModeActive()) toggleVnMode(false);
   }
 
   $("active-persona-badge").textContent = persona ? persona.name : "Default (User)";
@@ -721,6 +734,9 @@ function renderChatFeed({ scrollToBottom = false } = {}) {
   updateSendButtonState();
   refreshTtsButtons();
   renderActiveLorePanel();
+  if (!state.isGenerating && isVnModeActive()) {
+    syncVnFromApp();
+  }
 }
 function makeMsgBtn(label, handler) {
   const btn = document.createElement("button");
@@ -868,9 +884,10 @@ async function generateAssistantReply() {
   await runStreamForMessage(bot, chat, assistantMsg, getActiveHistorySlice(chat).slice(0, -1));
 }
 
-async function sendUserMessage() {
+async function sendUserMessage(overrideText = null) {
   const input = $("chat-input");
-  const text = input.value.trim();
+  const isOverride = typeof overrideText === "string";
+  const text = (isOverride ? overrideText : input.value).trim();
   const bot = getActiveBot();
   const chat = getActiveChat();
   if (!bot || !chat || state.isGenerating) return;
@@ -884,9 +901,11 @@ async function sendUserMessage() {
     return;
   }
 
-  input.value = "";
-  input.style.height = "auto";
-  updateSendButtonState();
+  if (!isOverride) {
+    input.value = "";
+    input.style.height = "auto";
+    updateSendButtonState();
+  }
 
   chat.messages.push({
     id: uid("msg"),
@@ -923,6 +942,7 @@ async function runStreamForMessage(bot, chat, targetMsg, historySlice) {
   $("btn-send").classList.add("hidden");
   $("btn-stop").classList.remove("hidden");
   $("chat-input").disabled = true;
+  notifyVnStreamStart();
   renderChatFeed({ scrollToBottom: true });
 
   const payloadMessages = buildMessagesPayload({
@@ -984,7 +1004,9 @@ async function runStreamForMessage(bot, chat, targetMsg, historySlice) {
     renderChatList();
     renderHeaderAndRightBar();
     renderChatFeed();
-    if (!isMobile()) {
+    if (isVnModeActive()) {
+      await notifyVnStreamEnd(targetMsg, streamSucceeded);
+    } else if (!isMobile()) {
       $("chat-input").focus({ preventScroll: true });
     }
   }
@@ -1316,7 +1338,7 @@ function bindEvents() {
     }
   });
 
-  $("btn-send").onclick = sendUserMessage;
+  $("btn-send").onclick = () => sendUserMessage();
   $("btn-stop").onclick = () => state.abortController?.abort();
 
   const chatFeed = $("chat-feed");
@@ -1360,6 +1382,26 @@ function bindEvents() {
   });
 
   $("btn-open-voices").onclick = () => openVoicesModal();
+
+  initVn({
+    getActiveBot,
+    getActiveChat,
+    getActivePersona,
+    getSettings: () => state.settings,
+    updateSettings: async (patch) => {
+      state.settings = await saveSettings({ ...state.settings, ...patch });
+      return state.settings;
+    },
+    isGenerating: () => state.isGenerating,
+    sendUserMessage: (text) => sendUserMessage(text),
+    regenerateLastMessage: () => regenerateLastMessage(),
+    stopGeneration: () => state.abortController?.abort(),
+    renderMarkdown,
+    showToast,
+    scrollClassicToBottom: () => scrollFeedToBottom(false),
+  });
+
+  $("btn-toggle-vn").onclick = () => toggleVnMode();
 
   $("btn-export-gallery").onclick = async () => {
     const pack = await exportGalleryPack();
@@ -1747,6 +1789,7 @@ function bindPhase2Events() {
 
     bot.lore = (bot.lore || []).filter((p) => p.id !== state.editingLoreId);
     await deleteGallery(`lore:${state.editingLoreId}`);
+    await deleteVnAsset(`char:lore:${state.editingLoreId}`);
     await saveBot(bot);
     state.bots = await getAllBots();
     $("lore-editor-form").classList.add("hidden");
