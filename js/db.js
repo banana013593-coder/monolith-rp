@@ -258,7 +258,7 @@ export async function pushToGist(githubToken, existingGistId = "") {
     public: false,
     files: {
       "monolith-rp-backup.json": {
-        content: JSON.stringify(payload, null, 2),
+        content: JSON.stringify(payload),
       },
     },
   };
@@ -303,9 +303,22 @@ export async function pullFromGist(githubToken, gistId) {
   }
 
   const data = await res.json();
-  const fileContent = data.files?.["monolith-rp-backup.json"]?.content;
-  if (!fileContent) {
+  const fileObj = data.files?.["monolith-rp-backup.json"];
+  if (!fileObj) {
     throw new Error("monolith-rp-backup.json not found inside that Gist.");
+  }
+
+  let fileContent = fileObj.content || "";
+  if (fileObj.truncated || !fileContent) {
+    if (!fileObj.raw_url) {
+      throw new Error("Backup file was truncated by GitHub and has no raw_url.");
+    }
+    // Plain GET without Authorization header so gist.githubusercontent.com CORS succeeds
+    const rawRes = await fetch(fileObj.raw_url);
+    if (!rawRes.ok) {
+      throw new Error(`GitHub Gist Raw Download Failed (HTTP ${rawRes.status})`);
+    }
+    fileContent = await rawRes.text();
   }
 
   await importDatabase(JSON.parse(fileContent));
