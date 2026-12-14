@@ -2369,22 +2369,52 @@ select:focus {
   background: #1f1417;
 }
 
-/* Subtle VN SFX Indicator Pill (Clickable to Replay / Stop) */
+/* Subtle VN SFX Indicator Pill + Reroll Split Control */
+.vn-sfx-pill-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
 .vn-sfx-pill {
   background: rgba(20, 20, 26, 0.9);
   border: 1px solid #30303d;
   color: var(--text-muted);
-  border-radius: 999px;
-  padding: 3px 9px;
+  border-radius: 999px 0 0 999px;
+  padding: 3px 8px 3px 9px;
   font-family: inherit;
   font-size: 11px;
   font-weight: 600;
-  max-width: 175px;
+  max-width: 158px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   cursor: pointer;
   transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+
+.vn-sfx-reroll-btn {
+  background: rgba(20, 20, 26, 0.9);
+  border: 1px solid #30303d;
+  color: var(--text-muted);
+  border-radius: 0 999px 999px 0;
+  padding: 3px 7px 3px 6px;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+
+.vn-sfx-reroll-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--text);
+  background: var(--surface-elevated);
+}
+
+.vn-sfx-reroll-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
 }
 
 .vn-sfx-pill:hover {

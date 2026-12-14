@@ -16,9 +16,12 @@ import {
 } from "./tts.js";
 import {
   playBeatSfx,
+  rerollBeatSfx,
   prefetchSfxQuery,
   stopActiveSfx,
   isSfxPlaying,
+  formatSfxLabel,
+  loadSfxPrefs,
 } from "./sfx.js";
 
 const MAX_STAGE_CHARS = 5;
@@ -848,7 +851,9 @@ function updateVnSfxUi() {
   const settings = vnState.ctx?.getSettings();
   const sfxOn = settings?.vnSfxEnabled !== false;
   const toggleBtn = $("btn-vn-sfx");
+  const wrap = $("vn-sfx-pill-wrap");
   const pill = $("btn-vn-sfx-pill");
+  const rerollBtn = $("btn-vn-sfx-reroll");
   const beat = vnState.beats[vnState.beatIndex];
 
   if (toggleBtn) {
@@ -856,7 +861,7 @@ function updateVnSfxUi() {
     toggleBtn.textContent = sfxOn ? "🎵 SFX: ON" : "🔇 SFX: OFF";
   }
 
-  if (!pill) return;
+  if (!wrap || !pill) return;
 
   const hasQuery = Boolean(
     !vnState.isLoadingReply &&
@@ -866,40 +871,42 @@ function updateVnSfxUi() {
   );
 
   if (!hasQuery) {
-    pill.classList.add("hidden");
+    wrap.classList.add("hidden");
     pill.classList.remove("is-playing", "is-loading", "is-nomatch");
     pill.textContent = "";
     return;
   }
 
-  pill.classList.remove("hidden");
+  const label = formatSfxLabel(beat.sfxQuery);
+  wrap.classList.remove("hidden");
   pill.classList.toggle("is-playing", vnState.sfxStatus === "playing");
   pill.classList.toggle("is-loading", vnState.sfxStatus === "loading");
   pill.classList.toggle(
     "is-nomatch",
     vnState.sfxStatus === "nomatch" || vnState.sfxStatus === "error"
   );
+  if (rerollBtn) {
+    rerollBtn.disabled = vnState.sfxStatus === "loading";
+  }
+
+  const clipInfo = vnState.sfxMeta?.name
+    ? ` · "${vnState.sfxMeta.name}" (${(vnState.sfxMeta.duration || 0).toFixed(1)}s)${vnState.sfxMeta.isSaved ? " [Saved]" : ""}`
+    : "";
 
   if (vnState.sfxStatus === "loading") {
-    pill.textContent = `♪ ${beat.sfxQuery}…`;
+    pill.textContent = `♪ ${label}…`;
     pill.title = "Fetching Freesound SFX — click to stop";
   } else if (vnState.sfxStatus === "playing") {
-    pill.textContent = `♪ ${beat.sfxQuery}`;
-    const clipInfo = vnState.sfxMeta?.name
-      ? ` · "${vnState.sfxMeta.name}" (${(vnState.sfxMeta.duration || 0).toFixed(1)}s)`
-      : "";
+    pill.textContent = `♪ ${label}`;
     pill.title = `Playing SFX${clipInfo} — click to stop`;
   } else if (vnState.sfxStatus === "nomatch") {
-    pill.textContent = `♪ ${beat.sfxQuery} (no match)`;
-    pill.title = "No 0.5–5s Freesound clip matched this query — click to retry";
+    pill.textContent = `♪ ${label} (no match)`;
+    pill.title = "No 0.5–5s Freesound clip matched — click to retry";
   } else if (vnState.sfxStatus === "error") {
-    pill.textContent = `♪ ${beat.sfxQuery} (err)`;
+    pill.textContent = `♪ ${label} (err)`;
     pill.title = "Freesound request failed — check your API key in Settings";
   } else {
-    pill.textContent = `♪ ${beat.sfxQuery}`;
-    const clipInfo = vnState.sfxMeta?.name
-      ? ` · "${vnState.sfxMeta.name}" (${(vnState.sfxMeta.duration || 0).toFixed(1)}s)`
-      : "";
+    pill.textContent = `♪ ${label}`;
     pill.title = `Click to replay SFX${clipInfo}`;
   }
 }
@@ -1252,7 +1259,7 @@ export async function toggleVnMode(forceState = null) {
   if (vnEl) vnEl.classList.toggle("hidden", !next);
 
   if (next) {
-    await loadVnAssetsCache();
+    await Promise.all([loadVnAssetsCache(), loadSfxPrefs()]);
     vnState.displayedSpeakerKey = null;
     await syncVnFromApp({ forceReload: true, autoPlayVoice: false, autoPlaySfx: false });
   } else {
@@ -1814,6 +1821,37 @@ export function initVn(ctx) {
       updateVnSfxUi();
     } else {
       triggerBeatSfx(vnState.beatIndex, { manualReplay: true });
+    }
+  };
+
+  // Reroll SFX Clip & Save Preference for this Cue
+  $("btn-vn-sfx-reroll").onclick = async () => {
+    const settings = ctx.getSettings();
+    const beat = vnState.beats[vnState.beatIndex];
+    if (!beat?.sfxQuery || !settings?.freesoundApiKey?.trim()) return;
+
+    vnState.sfxRunId++;
+    const runId = vnState.sfxRunId;
+
+    const result = await rerollBeatSfx({
+      query: beat.sfxQuery,
+      apiKey: settings.freesoundApiKey,
+      volume: settings.vnSfxVolume ?? 0.6,
+      currentUrl: vnState.sfxMeta?.url || "",
+      onStatusChange: (status, meta) => {
+        if (runId !== vnState.sfxRunId) return;
+        vnState.sfxStatus = status;
+        if (meta) vnState.sfxMeta = meta;
+        updateVnSfxUi();
+      },
+    });
+
+    if (result?.clip) {
+      ctx.showToast(
+        `Saved SFX (${result.index}/${result.total}): ${result.clip.name}`
+      );
+    } else {
+      ctx.showToast("No alternate SFX clips found for this cue");
     }
   };
 

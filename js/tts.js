@@ -2,6 +2,7 @@ import { saveBot } from "./db.js";
 import { requestCompletion, replacePlaceholders } from "./api.js";
 import { evaluateActiveLore, getLoreTypeLabel } from "./lore.js";
 import { getActiveHistorySlice } from "./memory.js";
+import { SFX_PALETTE_KEYS, sanitizeSfxCue } from "./sfx.js";
 
 const DEFAULT_FISH_ENDPOINT = "https://api.fish.audio/v1/tts";
 const MAX_CACHED_CLIPS = 25;
@@ -1054,15 +1055,18 @@ export async function analyzeSceneForVn({
 
   if (includeSfx && hasAction) {
     rules.push(
-      `- For every ACTION beat: ONLY if the beat contains a distinct, concrete audible physical sound event (e.g., door slam, footsteps, thunder, glass shatter, knife unsheathe, rain, lock click, slap, heartbeat), provide a concise 2-3 word Freesound search query in "sfx" (lowercase, concrete nouns/verbs, no filler words).`
+      `- For every ACTION beat: ONLY if a clear, concrete audible physical sound actually occurs, set "sfx" to the closest matching key from this curated palette: ${SFX_PALETTE_KEYS.join(", ")}.`
     );
     rules.push(
-      `- Use "sfx": "" for silent thoughts, stares, glances, facial expressions, quiet posture shifts, or vague mood—be selective and never spam every beat.`
+      `- ONLY if a loud, concrete physical sound occurs that genuinely has no close match in the palette above, write a simple 2-word physical foley query (e.g., "zipper pull", "camera shutter").`
+    );
+    rules.push(
+      `- CRITICAL: Output "sfx": "" for silence, quiet moments, stares, glances, facial expressions, inner thoughts, posture shifts, or abstract mood. NEVER output words like "silent", "silence", "quiet", "stillness", "stare", or poetic adjectives.`
     );
   }
 
   const schemaExample = includeSfx
-    ? `[{"i":0,"sfx":"heavy door slam"},{"i":1,"speaker":"Exact Name","cue":"tense, hushed"}]`
+    ? `[{"i":0,"sfx":"door_slam"},{"i":1,"speaker":"Exact Name","cue":"tense, hushed"}]`
     : `[{"i":1,"speaker":"Exact Name","cue":"tense, hushed"}]`;
 
   rules.push(`Return ONLY a JSON array containing one object per annotated beat:`);
@@ -1092,12 +1096,7 @@ export async function analyzeSceneForVn({
     byIndex.set(idx, {
       speaker: String(item?.speaker || "").trim(),
       cue: cleanCue(item?.cue),
-      sfx: String(item?.sfx || "")
-        .replace(/[^\w\s-]/g, " ")
-        .replace(/\s+/g, " ")
-        .trim()
-        .toLowerCase()
-        .slice(0, 42),
+      sfx: sanitizeSfxCue(item?.sfx),
     });
   }
 

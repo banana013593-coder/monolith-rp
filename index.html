@@ -171,7 +171,10 @@
               <button type="button" id="btn-vn-autovoice" class="vn-opt-btn active" title="Toggle Auto-Voice in VN Mode">🔊 Voice: ON</button>
               <button type="button" id="btn-vn-replay-voice" class="vn-opt-btn" title="Replay / Stop current beat voice">▶</button>
               <button type="button" id="btn-vn-sfx" class="vn-opt-btn active" title="Toggle Freesound SFX on action beats">🎵 SFX: ON</button>
-              <button type="button" id="btn-vn-sfx-pill" class="vn-sfx-pill hidden" title="Current beat SFX"></button>
+              <span id="vn-sfx-pill-wrap" class="vn-sfx-pill-wrap hidden">
+                <button type="button" id="btn-vn-sfx-pill" class="vn-sfx-pill" title="Current beat SFX"></button>
+                <button type="button" id="btn-vn-sfx-reroll" class="vn-sfx-reroll-btn" title="Swap to next Freesound clip & save">↻</button>
+              </span>
               <button type="button" id="btn-vn-full-log" class="vn-opt-btn" title="Reveal full message & chat log">📜 Full Text</button>
               <button type="button" id="btn-vn-speed" class="vn-opt-btn" title="Cycle text reveal speed">⚡ Normal</button>
             </div>
