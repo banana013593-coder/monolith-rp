@@ -16,6 +16,77 @@ export function getActiveHistorySlice(chat) {
   return chat.messages.slice(getSafeArchivedCount(chat));
 }
 
+export function getBlockEndCount(block, idx, totalBlocks, fallbackArchivedCount = 0) {
+  if (Number.isFinite(block?.endCount) && block.endCount > 0) {
+    return block.endCount;
+  }
+  const label = String(block?.rangeLabel || "");
+  const nums = label.match(/\d+/g);
+  if (nums && nums.length > 0) {
+    const maxNum = Math.max(...nums.map(Number).filter(Number.isFinite));
+    if (maxNum > 0) return maxNum;
+  }
+  if (idx === totalBlocks - 1 && fallbackArchivedCount > 0) {
+    return fallbackArchivedCount;
+  }
+  return (idx + 1) * SUMMARY_CHUNK_SIZE;
+}
+
+/**
+ * Keeps memory blocks and archivedCount consistent when branching, rewinding,
+ * or loading a chat with future/outdated summary blocks.
+ * - onlyImpossible=false (Branch/Rewind/Save&Send): drops blocks covering >= msgCount
+ *   so the target message and its surrounding arc are active verbatim.
+ * - onlyImpossible=true (Auto-heal on load): only triggers if a block covers > msgCount.
+ */
+export function reconcileMemoryAfterTruncate(chat, { onlyImpossible = false } = {}) {
+  if (!chat || !Array.isArray(chat.messages)) {
+    return { changed: false, droppedBlocks: 0 };
+  }
+
+  const msgCount = chat.messages.length;
+  const blocks = Array.isArray(chat.summaryBlocks) ? chat.summaryBlocks : [];
+  const rawArchived = Number(chat.archivedCount) || 0;
+
+  if (msgCount === 0) {
+    const changed = blocks.length > 0 || rawArchived !== 0;
+    chat.summaryBlocks = [];
+    chat.archivedCount = 0;
+    return { changed, droppedBlocks: blocks.length };
+  }
+
+  const blockEnds = blocks.map((b, i) =>
+    getBlockEndCount(b, i, blocks.length, rawArchived)
+  );
+
+  const hasImpossibleBlock = blockEnds.some((end) => end > msgCount);
+  const crossesCutoff =
+    rawArchived >= msgCount || blockEnds.some((end) => end >= msgCount);
+
+  if (onlyImpossible ? !hasImpossibleBlock : !crossesCutoff) {
+    const clamped = Math.max(0, Math.min(rawArchived, msgCount));
+    const changed = clamped !== rawArchived;
+    chat.archivedCount = clamped;
+    return { changed, droppedBlocks: 0 };
+  }
+
+  // Keep only blocks that ended strictly before the current chat length
+  const keptBlocks = [];
+  let lastKeptEnd = 0;
+  for (let i = 0; i < blocks.length; i++) {
+    if (blockEnds[i] < msgCount) {
+      keptBlocks.push({ ...blocks[i], endCount: blockEnds[i] });
+      lastKeptEnd = Math.max(lastKeptEnd, blockEnds[i]);
+    }
+  }
+
+  const droppedBlocks = blocks.length - keptBlocks.length;
+  chat.summaryBlocks = keptBlocks;
+  chat.archivedCount = Math.min(lastKeptEnd, msgCount);
+
+  return { changed: true, droppedBlocks };
+}
+
 export function formatSummariesForPrompt(summaryBlocks, replaceFn) {
   if (!Array.isArray(summaryBlocks) || summaryBlocks.length === 0) return "";
 
@@ -179,10 +250,12 @@ export async function processRollingMemory({
           blockB: b2,
           allowFallbacks: settings.allowFallbacks !== false,
         });
+        const b2End = getBlockEndCount(b2, i + 1, chat.summaryBlocks.length, chat.archivedCount);
         compressed.push({
           id: uid("sum"),
           content: mergedText,
           rangeLabel: `${b1.rangeLabel || "Part"} + ${b2.rangeLabel || "Part"}`,
+          endCount: b2End,
           createdAt: Date.now(),
         });
       }
@@ -213,6 +286,7 @@ export async function processRollingMemory({
       id: uid("sum"),
       content: summaryText,
       rangeLabel,
+      endCount: endIdx,
       createdAt: Date.now(),
     });
 

@@ -41,7 +41,24 @@ export function evaluateActiveLore(bot, chat, messagesSlice = null, scanDepth = 
   const disabled = new Set(chat?.settings?.disabledLoreIds || []);
 
   const depth = scanDepth ?? bot?.loreScanDepth ?? 6;
-  const sourceMessages = messagesSlice ?? chat?.messages ?? [];
+  const allMessages = Array.isArray(chat?.messages) ? chat.messages : [];
+  let sourceMessages = messagesSlice ?? allMessages;
+
+  // Pad from messages immediately preceding the active slice if fewer than scanDepth
+  if (messagesSlice && sourceMessages.length < depth && allMessages.length > sourceMessages.length) {
+    let sliceStartIdx = allMessages.length - sourceMessages.length;
+    if (sourceMessages.length > 0) {
+      const firstIdx = allMessages.findIndex((m) => m.id === sourceMessages[0].id);
+      if (firstIdx !== -1) sliceStartIdx = firstIdx;
+    } else if (allMessages.length > 0) {
+      const last = allMessages[allMessages.length - 1];
+      const lastText = last?.swipes?.[last.activeSwipe] || "";
+      if (!lastText.trim()) sliceStartIdx = allMessages.length - 1;
+    }
+    const padStart = Math.max(0, sliceStartIdx - (depth - sourceMessages.length));
+    sourceMessages = [...allMessages.slice(padStart, sliceStartIdx), ...sourceMessages];
+  }
+
   const recentWindow = sourceMessages.slice(-depth);
   const combinedText = recentWindow
     .map((m) => (m.swipes?.[m.activeSwipe] || ""))

@@ -56,6 +56,8 @@ import {
   MAX_SUMMARY_BLOCKS,
   getSafeArchivedCount,
   getActiveHistorySlice,
+  getBlockEndCount,
+  reconcileMemoryAfterTruncate,
   processRollingMemory,
 } from "./memory.js";
 
@@ -374,9 +376,14 @@ function renderChatList() {
 
     actions.appendChild(delBtn);
     card.append(info, actions);
-    card.addEventListener("click", () => {
+    card.addEventListener("click", async () => {
       stopActiveAudio();
       stopActiveSfx();
+      const healed = reconcileMemoryAfterTruncate(chat, { onlyImpossible: true });
+      if (healed.changed) {
+        await saveChat(chat);
+        showToast(`Repaired ${healed.droppedBlocks} outdated memory block(s) on this branch`);
+      }
       state.activeChatId = chat.id;
       state.editingMsgId = null;
       renderChatList();
@@ -597,7 +604,7 @@ function renderChatFeed({ scrollToBottom = false } = {}) {
           stopActiveAudio();
           msg.swipes[msg.activeSwipe] = updatedText;
           chat.messages = chat.messages.slice(0, index + 1);
-          chat.archivedCount = getSafeArchivedCount(chat);
+          reconcileMemoryAfterTruncate(chat);
           state.editingMsgId = null;
           await saveChat(chat);
           await generateAssistantReply();
@@ -761,6 +768,11 @@ async function selectBot(botId) {
     await createNewChatForBot(botId);
   } else {
     state.activeChatId = state.chats[0].id;
+    const healed = reconcileMemoryAfterTruncate(state.chats[0], { onlyImpossible: true });
+    if (healed.changed) {
+      await saveChat(state.chats[0]);
+      showToast(`Repaired ${healed.droppedBlocks} outdated memory block(s)`);
+    }
   }
 
   renderAll();
@@ -802,7 +814,7 @@ async function branchFromMessage(msgIndex) {
   if (!chat) return;
 
   const sliced = JSON.parse(JSON.stringify(chat.messages.slice(0, msgIndex + 1)));
-  const branch = await saveChat({
+  const branchDraft = {
     id: uid("chat"),
     botId: chat.botId,
     title: `${chat.title} (Branch)`,
@@ -810,42 +822,61 @@ async function branchFromMessage(msgIndex) {
     messages: sliced,
     settings: JSON.parse(JSON.stringify(chat.settings)),
     summaryBlocks: JSON.parse(JSON.stringify(chat.summaryBlocks || [])),
-    archivedCount: Math.min(chat.archivedCount || 0, sliced.length),
-  });
+    archivedCount: Number(chat.archivedCount) || 0,
+  };
+
+  const { droppedBlocks } = reconcileMemoryAfterTruncate(branchDraft);
+  const branch = await saveChat(branchDraft);
 
   state.chats = await getChatsByBot(chat.botId);
   state.activeChatId = branch.id;
   renderChatList();
   renderHeaderAndRightBar();
   renderChatFeed({ scrollToBottom: true });
-  showToast("Branched into new chat");
-  }
+  showToast(
+    droppedBlocks > 0
+      ? `Branched into new chat (cleared ${droppedBlocks} future memory block${droppedBlocks === 1 ? "" : "s"})`
+      : "Branched into new chat"
+  );
+}
 
 async function rewindToMessage(msgIndex) {
   const chat = getActiveChat();
   if (!chat) return;
-  const pastCutoff = msgIndex + 1 < getSafeArchivedCount(chat);
+  const pastCutoff = msgIndex + 1 <= getSafeArchivedCount(chat);
   const warning = pastCutoff
-    ? "Rewind past the Memory Cutoff? Later messages will be deleted (you can edit/delete outdated Memory Blocks under Blocks)."
+    ? "Rewind past the Memory Cutoff? Later messages and outdated future Memory Blocks will be removed so earlier messages become active again."
     : "Rewind chat to this message? Later messages will be deleted.";
   if (!confirm(warning)) return;
 
   chat.messages = chat.messages.slice(0, msgIndex + 1);
-  chat.archivedCount = getSafeArchivedCount(chat);
+  const { droppedBlocks } = reconcileMemoryAfterTruncate(chat);
   await saveChat(chat);
   renderChatList();
   renderHeaderAndRightBar();
   renderChatFeed();
+  if (droppedBlocks > 0) {
+    showToast(`Rewound & unarchived ${droppedBlocks} future memory block${droppedBlocks === 1 ? "" : "s"}`);
+  }
 }
 
 async function deleteSingleMessage(msgIndex) {
   const chat = getActiveChat();
   if (!chat) return;
+
+  const prevArchived = Number(chat.archivedCount) || 0;
   chat.messages.splice(msgIndex, 1);
-  if (msgIndex < (chat.archivedCount || 0)) {
- chat.archivedCount = Math.max(0, chat.archivedCount - 1);
-}
-chat.archivedCount = getSafeArchivedCount(chat);
+
+  if (msgIndex < prevArchived) {
+    const blocks = Array.isArray(chat.summaryBlocks) ? chat.summaryBlocks : [];
+    blocks.forEach((b, i) => {
+      const end = getBlockEndCount(b, i, blocks.length, prevArchived);
+      b.endCount = msgIndex < end ? Math.max(0, end - 1) : end;
+    });
+    chat.archivedCount = Math.max(0, prevArchived - 1);
+  }
+
+  reconcileMemoryAfterTruncate(chat, { onlyImpossible: true });
   await saveChat(chat);
   renderChatList();
   renderHeaderAndRightBar();
