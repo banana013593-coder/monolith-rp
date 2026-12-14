@@ -1891,6 +1891,17 @@ select:focus {
   display: none !important;
 }
 
+@media (min-width: 861px) {
+  .app-shell:has(.chat-workspace.is-vn-mode) .sidebar-left {
+    position: fixed;
+    top: 56px;
+    bottom: 0;
+    left: 0;
+    border-top: 1px solid var(--border);
+    box-shadow: 8px 0 30px rgba(0, 0, 0, 0.72);
+  }
+}
+
 .vn-workspace {
   flex: 1;
   min-height: 0;
@@ -2067,6 +2078,7 @@ select:focus {
 
 /* LOWER DECK: P5R DIALOGUE BOX + COMPOSER + OPTIONS */
 .vn-lower-deck {
+  position: relative;
   flex-shrink: 0;
   background: rgba(10, 10, 13, 0.96);
   border-top: 2px solid var(--accent);
@@ -2088,10 +2100,9 @@ select:focus {
   border: 2px solid rgba(255, 255, 255, 0.16);
   border-left: 4px solid var(--accent);
   border-radius: 10px;
-  padding: 12px 18px 14px 16px;
+  padding: 14px 20px 16px 20px;
   display: flex;
-  align-items: flex-end;
-  gap: 16px;
+  align-items: stretch;
   cursor: pointer;
   user-select: none;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.65);
@@ -2103,39 +2114,38 @@ select:focus {
   border-left-color: var(--accent-hover);
 }
 
-/* P5R Angled Portrait Frame (Blends solid black portrait backgrounds cleanly) */
+/* P5R Angled Portrait Frame (Docked in Left Blank Space, Full 3:4 Uncropped) */
 .vn-portrait-frame {
-  width: 148px;
-  height: 176px;
-  margin-top: -36px;
-  flex-shrink: 0;
+  position: absolute;
+  bottom: 12px;
+  right: calc(50% + 460px + 22px);
+  width: 234px;
+  height: 298px;
+  padding: 0 6px;
   background: #000000;
   border: 2.5px solid #f5f5f7;
-  box-shadow: -5px 5px 0 var(--accent), 0 10px 24px rgba(0, 0, 0, 0.75);
-  transform: skewX(-4deg);
+  box-shadow: -6px 6px 0 var(--accent), 0 12px 28px rgba(0, 0, 0, 0.78);
+  transform: skewX(-2.5deg);
   overflow: hidden;
-  transition: opacity 0.22s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+  z-index: 9;
+  transition: opacity 0.22s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.22s ease;
 }
 
 .vn-portrait-frame img {
-  width: 108%;
+  width: 100%;
   height: 100%;
-  margin-left: -4%;
-  object-fit: cover;
-  object-position: top center;
-  transform: skewX(4deg);
+  object-fit: contain;
+  object-position: bottom center;
+  transform: skewX(2.5deg);
   display: block;
 }
 
 .vn-portrait-frame.is-hidden {
-  width: 0;
-  min-width: 0;
-  margin: 0;
-  border-width: 0;
   opacity: 0;
-  transform: skewX(-4deg) translateX(-18px) scale(0.94);
+  visibility: hidden;
+  transform: skewX(-2.5deg) translateX(-22px) scale(0.94);
   pointer-events: none;
-  box-shadow: none;
 }
 
 .vn-portrait-frame.is-entering {
@@ -2145,11 +2155,11 @@ select:focus {
 @keyframes vnPortraitSnap {
   0% {
     opacity: 0;
-    transform: skewX(-4deg) translate(-20px, 8px) scale(0.95);
+    transform: skewX(-2.5deg) translate(-22px, 8px) scale(0.95);
   }
   100% {
     opacity: 1;
-    transform: skewX(-4deg) translate(0, 0) scale(1);
+    transform: skewX(-2.5deg) translate(0, 0) scale(1);
   }
 }
 
@@ -2558,24 +2568,52 @@ select:focus {
   margin-top: 10px;
 }
 
-/* MOBILE & LANDSCAPE COMPACT POLISH */
+/* RESPONSIVE PORTRAIT DOCKING & MOBILE POLISH */
+@media (max-width: 1440px) {
+  .vn-portrait-frame {
+    right: calc(50% + 460px + 14px);
+    width: 188px;
+    height: 240px;
+    padding: 0 4px;
+  }
+}
+
+@media (max-width: 1320px) {
+  .vn-portrait-frame {
+    left: 12px;
+    right: auto;
+    width: 168px;
+    height: 214px;
+    padding: 0 4px;
+  }
+
+  .vn-lower-deck:has(.vn-portrait-frame:not(.is-hidden)) {
+    padding-left: 192px;
+  }
+}
+
 @media (max-width: 720px) {
   .vn-lower-deck {
     padding: 8px 10px;
     gap: 6px;
   }
 
+  .vn-lower-deck:has(.vn-portrait-frame:not(.is-hidden)) {
+    padding-left: 118px;
+  }
+
   .vn-dialogue-box {
     min-height: 118px;
     max-height: 165px;
     padding: 10px 12px;
-    gap: 10px;
   }
 
   .vn-portrait-frame {
-    width: 96px;
-    height: 118px;
-    margin-top: -22px;
+    left: 10px;
+    bottom: 8px;
+    width: 98px;
+    height: 126px;
+    padding: 0 3px;
   }
 
   .vn-dialogue-text {
@@ -2594,6 +2632,10 @@ select:focus {
     gap: 5px;
   }
 
+  .vn-lower-deck:has(.vn-portrait-frame:not(.is-hidden)) {
+    padding-left: 110px;
+  }
+
   .vn-dialogue-box {
     min-height: 92px;
     max-height: 124px;
@@ -2601,9 +2643,11 @@ select:focus {
   }
 
   .vn-portrait-frame {
-    width: 88px;
-    height: 104px;
-    margin-top: -18px;
+    left: 10px;
+    bottom: 6px;
+    width: 90px;
+    height: 116px;
+    padding: 0 3px;
   }
 
   .vn-dialogue-text {
