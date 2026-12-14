@@ -2369,6 +2369,73 @@ select:focus {
   background: #1f1417;
 }
 
+/* Subtle VN SFX Indicator Pill (Clickable to Replay / Stop) */
+.vn-sfx-pill {
+  background: rgba(20, 20, 26, 0.9);
+  border: 1px solid #30303d;
+  color: var(--text-muted);
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  max-width: 175px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+
+.vn-sfx-pill:hover {
+  border-color: #4b4b5c;
+  color: var(--text);
+}
+
+.vn-sfx-pill.is-loading {
+  border-color: #522930;
+  color: #e37b85;
+}
+
+.vn-sfx-pill.is-playing {
+  background: #231418;
+  border-color: var(--accent);
+  color: #f5b3ba;
+  animation: vnSfxPulse 1.15s ease-in-out infinite;
+}
+
+.vn-sfx-pill.is-nomatch {
+  opacity: 0.65;
+  border-style: dashed;
+}
+
+@keyframes vnSfxPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(184, 50, 64, 0.45); }
+  50% { box-shadow: 0 0 0 4px rgba(184, 50, 64, 0); }
+}
+
+/* Settings Modal SFX Volume Row */
+.sfx-volume-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sfx-volume-row input[type="range"] {
+  flex: 1;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.sfx-volume-val {
+  min-width: 36px;
+  text-align: right;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
 .vn-beat-nav {
   display: inline-flex;
   align-items: center;

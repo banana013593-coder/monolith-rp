@@ -170,6 +170,8 @@
             <div class="vn-options-group">
               <button type="button" id="btn-vn-autovoice" class="vn-opt-btn active" title="Toggle Auto-Voice in VN Mode">🔊 Voice: ON</button>
               <button type="button" id="btn-vn-replay-voice" class="vn-opt-btn" title="Replay / Stop current beat voice">▶</button>
+              <button type="button" id="btn-vn-sfx" class="vn-opt-btn active" title="Toggle Freesound SFX on action beats">🎵 SFX: ON</button>
+              <button type="button" id="btn-vn-sfx-pill" class="vn-sfx-pill hidden" title="Current beat SFX"></button>
               <button type="button" id="btn-vn-full-log" class="vn-opt-btn" title="Reveal full message & chat log">📜 Full Text</button>
               <button type="button" id="btn-vn-speed" class="vn-opt-btn" title="Cycle text reveal speed">⚡ Normal</button>
             </div>
@@ -488,6 +490,23 @@
             <span>Use AI Dialogue Director (multi-speaker &amp; grounded emotion cues)</span>
           </label>
           <small class="hint">Uncheck for zero-LLM regex dialogue extraction on solo bots.</small>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="control-group">
+          <label for="setting-freesound-api-key">Freesound API Key (Optional · VN Mode SFX)</label>
+          <input type="password" id="setting-freesound-api-key" placeholder="Freesound Client secret / API key" autocomplete="off" />
+          <small class="hint">Stored locally in IndexedDB and excluded from GitHub Gist sync. Plays 0.5–5s action SFX in P5R VN Mode.</small>
+        </div>
+
+        <div class="control-group">
+          <label for="setting-sfx-volume">VN SFX Volume</label>
+          <div class="sfx-volume-row">
+            <input type="range" id="setting-sfx-volume" min="0" max="100" step="5" value="60" />
+            <span id="setting-sfx-volume-val" class="sfx-volume-val">60%</span>
+            <button type="button" id="btn-test-sfx" class="btn btn-secondary btn-sm">▶ Test</button>
+          </div>
         </div>
       </div>
       <div class="modal-footer">

@@ -1,7 +1,6 @@
 import {
   uid,
   saveChat,
-  saveSettings,
   getAllVnAssets,
   saveVnAsset,
 } from "./db.js";
@@ -10,12 +9,17 @@ import { evaluateActiveLore, getLoreTypeLabel } from "./lore.js";
 import { getActiveHistorySlice } from "./memory.js";
 import {
   extractCleanCharacterName,
-  extractSpokenDialogueRegex,
-  analyzeDialogueForVn,
+  analyzeSceneForVn,
   playVnBeatAudio,
   prefetchVnBeatAudio,
   stopActiveAudio,
 } from "./tts.js";
+import {
+  playBeatSfx,
+  prefetchSfxQuery,
+  stopActiveSfx,
+  isSfxPlaying,
+} from "./sfx.js";
 
 const MAX_STAGE_CHARS = 5;
 const SPEED_ORDER = ["normal", "fast", "instant"];
@@ -41,9 +45,13 @@ const vnState = {
   // Portrait state (50/50 rolled once per speaker turn)
   displayedSpeakerKey: null,
   displayedPortraitSlot: "face1",
-  // Audio sequencing
+  // Voice sequencing
   voiceStatus: "idle", // "idle" | "loading" | "playing"
   voiceRunId: 0,
+  // SFX state for current beat
+  sfxStatus: "idle", // "idle" | "loading" | "playing" | "nomatch" | "error"
+  sfxMeta: null,     // { url, name, duration } | null
+  sfxRunId: 0,
   analysisAbort: null,
   // Sprite modal upload state
   pendingUpload: null, // { ownerKey, slot }
@@ -239,25 +247,29 @@ function matchCastEntryByName(speakerName, allCast) {
     }
   }
   for (const c of ordered) {
-    if (c.aliases.some((a) => containsWholeWord(clean, a.toLowerCase()))) return c;
+    if (c.aliases.some((a) => containsWholeWord(clean, a.toLowerCase()))) {
+      return c;
+    }
   }
   return null;
 }
 
-// Fast 0ms local speaker detection based on nearest name mention before/around quote
-function inferSpeakerLocally(paraText, quoteStartIdx, allCast, stageCast, lastSpeakerEntry) {
+// Fast 0ms local speaker detection from preceding action/context text
+function inferSpeakerLocally(contextText, allCast, stageCast, lastSpeakerEntry) {
   const nonBotCast = allCast.filter((c) => !c.isBot);
   const candidates = nonBotCast.length > 0 ? nonBotCast : allCast;
   if (candidates.length === 1) return candidates[0];
 
-  const beforeQuote = paraText.slice(0, Math.max(0, quoteStartIdx)).toLowerCase();
-  const fullLower = paraText.toLowerCase();
-
+  const lowerCtx = String(contextText || "").toLowerCase();
   let best = null;
   let bestPos = -1;
 
   for (const c of candidates) {
-    const terms = [...new Set([c.name, c.name.split(/\s+/)[0], ...c.aliases].filter((t) => t && t.length >= 2))];
+    const terms = [
+      ...new Set(
+        [c.name, c.name.split(/\s+/)[0], ...c.aliases].filter((t) => t && t.length >= 2)
+      ),
+    ];
     for (const term of terms) {
       const lower = term.toLowerCase();
       const rx = /^[a-z0-9\s'-]+$/i.test(lower)
@@ -265,7 +277,7 @@ function inferSpeakerLocally(paraText, quoteStartIdx, allCast, stageCast, lastSp
         : new RegExp(escapeRegex(lower), "gi");
 
       let m;
-      while ((m = rx.exec(beforeQuote)) !== null) {
+      while ((m = rx.exec(lowerCtx)) !== null) {
         if (m.index >= bestPos) {
           bestPos = m.index;
           best = c;
@@ -275,21 +287,137 @@ function inferSpeakerLocally(paraText, quoteStartIdx, allCast, stageCast, lastSp
   }
 
   if (best) return best;
-
-  // Fallback: check anywhere in paragraph
-  for (const c of candidates) {
-    const terms = [c.name, c.name.split(/\s+/)[0], ...c.aliases].filter((t) => t && t.length >= 2);
-    if (terms.some((t) => containsWholeWord(fullLower, t.toLowerCase()))) {
-      return c;
-    }
-  }
-
   if (lastSpeakerEntry) return lastSpeakerEntry;
   if (stageCast.length > 0) return stageCast[0];
   return allCast[0] || null;
 }
 
-// --- BEAT PARSING (SMOOTH NARRATION + DIALOGUE SPLITTING) ---
+// --- STRICT ACTION / DIALOGUE BEAT SPLITTING ---
+
+function joinSpokenParts(parts) {
+  if (!Array.isArray(parts) || parts.length === 0) return "";
+  let out = parts[0].trim();
+  for (let i = 1; i < parts.length; i++) {
+    const next = parts[i].trim();
+    if (!next) continue;
+    // Keep natural flow for mid-sentence dialogue tags ("Wait," *she gasped,* "look!")
+    if (/[,—–-]$/.test(out)) {
+      out += ` ${next}`;
+    } else {
+      out += `\n${next}`;
+    }
+  }
+  return out;
+}
+
+function splitParagraphIntoRawBeats(para) {
+  const quoteRegex = /"([^"\n]+?)"|“([^”\n]+?)”/g;
+  const quotes = [];
+  let m;
+  while ((m = quoteRegex.exec(para)) !== null) {
+    const content = (m[1] ?? m[2] ?? "").trim();
+    if (content) {
+      quotes.push({ start: m.index, end: m.index + m[0].length, content });
+    }
+  }
+
+  // Pure action / narration paragraph -> single action beat
+  if (quotes.length === 0) {
+    return [{ kind: "action", text: para, spokenParts: [] }];
+  }
+
+  const beats = [];
+
+  // 1. Check text BEFORE first quote
+  const leading = para.slice(0, quotes[0].start).trim();
+  const isBareSpeakerLabel =
+    leading.length > 0 &&
+    leading.length <= 28 &&
+    /:\s*$/.test(leading.replace(/\*/g, ""));
+
+  if (leading && !isBareSpeakerLabel) {
+    beats.push({ kind: "action", text: leading, spokenParts: [] });
+  }
+
+  // 2. Group quotes while folding short mid-dialogue tags (<= 80 chars)
+  //    and splitting standalone action sentences onto their own beats
+  let groupStart = isBareSpeakerLabel ? 0 : quotes[0].start;
+  let groupEnd = quotes[0].end;
+  let groupSpoken = [quotes[0].content];
+
+  for (let i = 1; i < quotes.length; i++) {
+    const prevQ = quotes[i - 1];
+    const curQ = quotes[i];
+    const bridge = para.slice(prevQ.end, curQ.start).trim();
+    const cleanBridge = bridge.replace(/\*/g, "").trim();
+    const prevEndsCont = /[,—–-]$/.test(prevQ.content.trim());
+    const bridgeEndsCont = /[,;:—–-]$/.test(cleanBridge);
+    const hasMultiSentence = /[.!?]\s+\S/.test(cleanBridge);
+
+    // Fold short mid-dialogue tags ("Wait," *she gasped,* "look!")
+    // Keep bare back-to-back quotes ("Hey." "What?") split for multi-speaker attribution
+    const shouldFold =
+      bridge.length > 0 &&
+      bridge.length <= 80 &&
+      !hasMultiSentence &&
+      (prevEndsCont || bridgeEndsCont || bridge.length <= 36);
+
+    if (shouldFold) {
+      groupEnd = curQ.end;
+      groupSpoken.push(curQ.content);
+    } else {
+      const prevChunk = para.slice(groupStart, groupEnd).trim();
+      if (prevChunk) {
+        beats.push({
+          kind: "dialogue",
+          text: prevChunk,
+          spokenParts: [...groupSpoken],
+        });
+      }
+
+      if (bridge) {
+        beats.push({ kind: "action", text: bridge, spokenParts: [] });
+      }
+
+      groupStart = curQ.start;
+      groupEnd = curQ.end;
+      groupSpoken = [curQ.content];
+    }
+  }
+
+  // 3. Check text AFTER last quote
+  const lastQ = quotes[quotes.length - 1];
+  const trailing = para.slice(lastQ.end).trim();
+  const cleanTrailing = trailing.replace(/\*/g, "").trim();
+  const lastEndsCont = /[,—–-]$/.test(lastQ.content.trim());
+  const trailMultiSentence = /[.!?]\s+\S/.test(cleanTrailing);
+
+  // Fold tiny trailing comma speech-tags like `"I didn't mean it," *she whispered.*`
+  const foldTrailingTag =
+    trailing.length > 0 &&
+    lastEndsCont &&
+    trailing.length <= 55 &&
+    !trailMultiSentence;
+
+  if (foldTrailingTag) {
+    groupEnd = para.length;
+  }
+
+  const finalDialogueText = para.slice(groupStart, groupEnd).trim();
+  if (finalDialogueText) {
+    beats.push({
+      kind: "dialogue",
+      text: finalDialogueText,
+      spokenParts: [...groupSpoken],
+    });
+  }
+
+  if (trailing && !foldTrailingTag) {
+    beats.push({ kind: "action", text: trailing, spokenParts: [] });
+  }
+
+  return beats;
+}
 
 function getFallbackVoiceId(bot, allCast) {
   if (bot?.voiceId?.trim()) return bot.voiceId.trim();
@@ -305,13 +433,14 @@ async function buildBeatsForMessage(msg, bot, chat, persona, settings, signal) {
   if (!resolved) {
     return [
       {
-        kind: "narration",
+        kind: "action",
         speakerKey: null,
         speakerName: "",
         text: "...",
         spokenText: "",
         cue: "",
         voiceId: "",
+        sfxQuery: "",
       },
     ];
   }
@@ -326,169 +455,145 @@ async function buildBeatsForMessage(msg, bot, chat, persona, settings, signal) {
         spokenText: "",
         cue: "",
         voiceId: "",
+        sfxQuery: "",
       },
     ];
   }
 
   const { stageCast, allCast } = buildCastLists(bot, chat);
   const fallbackVoice = getFallbackVoiceId(bot, allCast);
-  const regexLines = extractSpokenDialogueRegex(resolved);
-
-  // Run lightweight AI Dialogue Director when multi-cast or Auto-Voice is enabled
-  let directedLines = null;
-  const nonBotCast = allCast.filter((c) => !c.isBot);
-  const castNames = (nonBotCast.length > 0 ? nonBotCast : allCast).map((c) => c.name);
-  const shouldUseDirector =
-    regexLines.length > 0 &&
-    Boolean(settings?.apiKey?.trim()) &&
-    settings?.ttsUseDirector !== false &&
-    (settings?.vnAutoVoice !== false || castNames.length > 1);
-
-  if (shouldUseDirector) {
-    try {
-      directedLines = await analyzeDialogueForVn({
-        resolvedMessage: resolved,
-        castNames,
-        bot,
-        chat,
-        settings,
-        signal,
-      });
-    } catch (err) {
-      if (err.name === "AbortError") throw err;
-      console.warn("[VN] Director fallback to local speaker heuristic:", err);
-    }
-  }
 
   const paragraphs = resolved
     .split(/\n{2,}/)
     .map((p) => p.trim())
     .filter(Boolean);
 
-  const beats = [];
-  let dirIdx = 0;
-  let lastSpeakerEntry = null;
-
-  const takeDirectedMatch = (quoteText) => {
-    if (!Array.isArray(directedLines) || dirIdx >= directedLines.length) return null;
-    const normQuote = quoteText.toLowerCase().replace(/[^a-z0-9]/g, "");
-    // Look ahead up to 2 entries in case Director skipped/merged a tiny quote
-    for (let look = 0; look < 3 && dirIdx + look < directedLines.length; look++) {
-      const cand = directedLines[dirIdx + look];
-      const normCand = String(cand.text || "").toLowerCase().replace(/[^a-z0-9]/g, "");
-      if (
-        normCand &&
-        normQuote &&
-        (normCand.includes(normQuote.slice(0, 14)) || normQuote.includes(normCand.slice(0, 14)))
-      ) {
-        dirIdx = dirIdx + look + 1;
-        return cand;
-      }
-    }
-    return directedLines[dirIdx++] || null;
-  };
-
+  const rawBeats = [];
   for (const para of paragraphs) {
-    const quoteRegex = /"([^"\n]+?)"|“([^”\n]+?)”/g;
-    const quotes = [];
-    let m;
-    while ((m = quoteRegex.exec(para)) !== null) {
-      const content = (m[1] ?? m[2] ?? "").trim();
-      if (content) {
-        quotes.push({ start: m.index, end: m.index + m[0].length, content });
-      }
-    }
+    rawBeats.push(...splitParagraphIntoRawBeats(para));
+  }
 
-    // Pure narration paragraph -> Narrator beat (no facial sprite)
-    if (quotes.length === 0) {
-      beats.push({
-        kind: "narration",
+  if (rawBeats.length === 0) {
+    return [
+      {
+        kind: "action",
         speakerKey: null,
         speakerName: "",
-        text: para,
+        text: resolved,
         spokenText: "",
         cue: "",
         voiceId: "",
+        sfxQuery: "",
+      },
+    ];
+  }
+
+  const hasDialogue = rawBeats.some((b) => b.kind === "dialogue");
+  const hasAction = rawBeats.some((b) => b.kind === "action");
+  const nonBotCast = allCast.filter((c) => !c.isBot);
+  const castNames = (nonBotCast.length > 0 ? nonBotCast : allCast).map((c) => c.name);
+
+  const wantSfx =
+    hasAction &&
+    settings?.vnSfxEnabled !== false &&
+    Boolean(settings?.freesoundApiKey?.trim());
+
+  const wantDialogueDirector =
+    hasDialogue &&
+    settings?.ttsUseDirector !== false &&
+    (settings?.vnAutoVoice !== false || castNames.length > 1);
+
+  let directorMap = null;
+  if (Boolean(settings?.apiKey?.trim()) && (wantDialogueDirector || wantSfx)) {
+    try {
+      directorMap = await analyzeSceneForVn({
+        beats: rawBeats,
+        castNames,
+        bot,
+        chat,
+        settings,
+        includeSfx: wantSfx,
+        signal,
+      });
+    } catch (err) {
+      if (err.name === "AbortError") throw err;
+      console.warn("[VN] Scene Director fallback to local heuristic:", err);
+    }
+  }
+
+  const beats = [];
+  let lastSpeakerEntry = null;
+
+  for (let i = 0; i < rawBeats.length; i++) {
+    const rb = rawBeats[i];
+    const dir = directorMap?.get(i) || null;
+
+    if (rb.kind === "action") {
+      beats.push({
+        kind: "action",
+        speakerKey: null,
+        speakerName: "",
+        text: rb.text,
+        spokenText: "",
+        cue: "",
+        voiceId: "",
+        sfxQuery: wantSfx ? dir?.sfx || "" : "",
       });
       continue;
     }
 
-    // Resolve speaker for every quote inside this paragraph
-    const resolvedQuotes = quotes.map((q) => {
-      const dir = takeDirectedMatch(q.content);
-      let entry = dir ? matchCastEntryByName(dir.speaker, allCast) : null;
-      if (!entry) {
-        entry = inferSpeakerLocally(para, q.start, allCast, stageCast, lastSpeakerEntry);
-      }
-      if (entry) lastSpeakerEntry = entry;
-      return {
-        ...q,
-        entry,
-        speakerName: entry?.name || (dir?.speaker && dir.speaker !== "default" ? extractCleanCharacterName(dir.speaker) : extractCleanCharacterName(bot.name)),
-        speakerKey: entry?.ownerKey || `bot:${bot.id}`,
-        voiceId: entry?.voiceId || fallbackVoice,
-        cue: dir?.cue || "",
-      };
-    });
-
-    // Check if all quotes in this paragraph share one speaker (keeps beat smooth & fluid)
-    const uniqueSpeakers = [...new Set(resolvedQuotes.map((q) => q.speakerKey))];
-    if (uniqueSpeakers.length === 1) {
-      const first = resolvedQuotes[0];
-      beats.push({
-        kind: "dialogue",
-        speakerKey: first.speakerKey,
-        speakerName: first.speakerName,
-        text: para,
-        spokenText: resolvedQuotes.map((q) => q.content).join("\n"),
-        cue: resolvedQuotes.find((q) => q.cue)?.cue || "",
-        voiceId: first.voiceId,
-      });
-    } else {
-      // Multiple speakers inside one paragraph -> split cleanly at speaker switches
-      let cursor = 0;
-      for (let i = 0; i < resolvedQuotes.length; i++) {
-        const cur = resolvedQuotes[i];
-        const next = resolvedQuotes[i + 1];
-        const isLast = i === resolvedQuotes.length - 1;
-        const sliceEnd = isLast ? para.length : cur.end;
-        const chunkText = para.slice(cursor, sliceEnd).trim();
-        cursor = sliceEnd;
-
-        if (!chunkText) continue;
-
-        const prevBeat = beats[beats.length - 1];
-        if (prevBeat && prevBeat.kind === "dialogue" && prevBeat.speakerKey === cur.speakerKey && !isLast && next?.speakerKey === cur.speakerKey) {
-          prevBeat.text = `${prevBeat.text} ${chunkText}`.trim();
-          prevBeat.spokenText = `${prevBeat.spokenText}\n${cur.content}`.trim();
-        } else {
-          beats.push({
-            kind: "dialogue",
-            speakerKey: cur.speakerKey,
-            speakerName: cur.speakerName,
-            text: chunkText,
-            spokenText: cur.content,
-            cue: cur.cue,
-            voiceId: cur.voiceId,
-          });
-        }
-      }
+    // Dialogue beat: strictly attribute speaker, tone cue, and Fish Audio voice
+    let entry = dir?.speaker ? matchCastEntryByName(dir.speaker, allCast) : null;
+    if (!entry) {
+      const prevActionText = i > 0 && rawBeats[i - 1].kind === "action" ? rawBeats[i - 1].text : "";
+      entry = inferSpeakerLocally(
+        `${prevActionText} ${rb.text}`,
+        allCast,
+        stageCast,
+        lastSpeakerEntry
+      );
     }
+    if (entry) lastSpeakerEntry = entry;
+
+    const speakerName =
+      entry?.name ||
+      (dir?.speaker && dir.speaker.toLowerCase() !== "default"
+        ? extractCleanCharacterName(dir.speaker)
+        : extractCleanCharacterName(bot.name));
+
+    beats.push({
+      kind: "dialogue",
+      speakerKey: entry?.ownerKey || `bot:${bot.id}`,
+      speakerName,
+      text: rb.text,
+      spokenText: joinSpokenParts(rb.spokenParts),
+      cue: dir?.cue || "",
+      voiceId: entry?.voiceId || fallbackVoice,
+      sfxQuery: "",
+    });
   }
 
-  return beats.length > 0
-    ? beats
-    : [
-        {
-          kind: "narration",
-          speakerKey: null,
-          speakerName: "",
-          text: resolved,
-          spokenText: "",
-          cue: "",
-          voiceId: "",
-        },
-      ];
+  // Pre-load Beat 1's SFX (if any) before opening Beat 1, and warm up the next SFX in background
+  if (wantSfx && !signal?.aborted) {
+    if (beats[0]?.kind === "action" && beats[0]?.sfxQuery) {
+      await prefetchSfxQuery(beats[0].sfxQuery, settings.freesoundApiKey);
+    }
+    prefetchUpcomingSfx(beats, 0, settings.freesoundApiKey);
+  }
+
+  return beats;
+}
+
+function prefetchUpcomingSfx(beats, fromIndex, apiKey) {
+  if (!apiKey?.trim() || !Array.isArray(beats)) return;
+  let queued = 0;
+  for (let j = fromIndex + 1; j < beats.length && queued < 2; j++) {
+    const q = beats[j]?.sfxQuery;
+    if (q) {
+      prefetchSfxQuery(q, apiKey);
+      queued++;
+    }
+  }
 }
 
 // --- TYPEWRITER RENDERER (HTML-SAFE STYLED SEGMENTS) ---
@@ -685,9 +790,9 @@ function updateSpeakerPortrait(beat) {
   const img = $("vn-portrait-img");
   if (!frame || !img) return;
 
+  // Strictly show portrait ONLY on dialogue beats
   const speakerKey = beat?.kind === "dialogue" ? beat.speakerKey : null;
 
-  // Narrator / System / User -> hide portrait cleanly
   if (!speakerKey) {
     vnState.displayedSpeakerKey = null;
     frame.classList.add("is-hidden");
@@ -730,13 +835,73 @@ function updateSpeakerPortrait(beat) {
   }
 }
 
-// --- VOICE PLAYBACK & PREFETCH FOR BEATS ---
+// --- VOICE & SFX PLAYBACK FOR BEATS ---
 
 function buildBeatCacheKey(msg, beatIdx, beat, settings) {
   const fishModel = settings?.fishModel?.trim() || "drama-3";
   return `vn:${msg.id}:${msg.activeSwipe}:${beatIdx}:${fishModel}:${beat.voiceId}:${simpleHash(
     `${beat.cue || ""}|${beat.spokenText}`
   )}`;
+}
+
+function updateVnSfxUi() {
+  const settings = vnState.ctx?.getSettings();
+  const sfxOn = settings?.vnSfxEnabled !== false;
+  const toggleBtn = $("btn-vn-sfx");
+  const pill = $("btn-vn-sfx-pill");
+  const beat = vnState.beats[vnState.beatIndex];
+
+  if (toggleBtn) {
+    toggleBtn.classList.toggle("active", sfxOn);
+    toggleBtn.textContent = sfxOn ? "🎵 SFX: ON" : "🔇 SFX: OFF";
+  }
+
+  if (!pill) return;
+
+  const hasQuery = Boolean(
+    !vnState.isLoadingReply &&
+      sfxOn &&
+      beat?.kind === "action" &&
+      beat?.sfxQuery
+  );
+
+  if (!hasQuery) {
+    pill.classList.add("hidden");
+    pill.classList.remove("is-playing", "is-loading", "is-nomatch");
+    pill.textContent = "";
+    return;
+  }
+
+  pill.classList.remove("hidden");
+  pill.classList.toggle("is-playing", vnState.sfxStatus === "playing");
+  pill.classList.toggle("is-loading", vnState.sfxStatus === "loading");
+  pill.classList.toggle(
+    "is-nomatch",
+    vnState.sfxStatus === "nomatch" || vnState.sfxStatus === "error"
+  );
+
+  if (vnState.sfxStatus === "loading") {
+    pill.textContent = `♪ ${beat.sfxQuery}…`;
+    pill.title = "Fetching Freesound SFX — click to stop";
+  } else if (vnState.sfxStatus === "playing") {
+    pill.textContent = `♪ ${beat.sfxQuery}`;
+    const clipInfo = vnState.sfxMeta?.name
+      ? ` · "${vnState.sfxMeta.name}" (${(vnState.sfxMeta.duration || 0).toFixed(1)}s)`
+      : "";
+    pill.title = `Playing SFX${clipInfo} — click to stop`;
+  } else if (vnState.sfxStatus === "nomatch") {
+    pill.textContent = `♪ ${beat.sfxQuery} (no match)`;
+    pill.title = "No 0.5–5s Freesound clip matched this query — click to retry";
+  } else if (vnState.sfxStatus === "error") {
+    pill.textContent = `♪ ${beat.sfxQuery} (err)`;
+    pill.title = "Freesound request failed — check your API key in Settings";
+  } else {
+    pill.textContent = `♪ ${beat.sfxQuery}`;
+    const clipInfo = vnState.sfxMeta?.name
+      ? ` · "${vnState.sfxMeta.name}" (${(vnState.sfxMeta.duration || 0).toFixed(1)}s)`
+      : "";
+    pill.title = `Click to replay SFX${clipInfo}`;
+  }
 }
 
 function updateVnVoiceUi() {
@@ -752,7 +917,7 @@ function updateVnVoiceUi() {
   }
 
   if (replayBtn) {
-    const canSpeak = Boolean(beat?.spokenText && beat?.voiceId);
+    const canSpeak = Boolean(beat?.kind === "dialogue" && beat?.spokenText && beat?.voiceId);
     replayBtn.disabled = !canSpeak || vnState.isLoadingReply;
     replayBtn.classList.toggle("is-playing", vnState.voiceStatus === "playing");
     replayBtn.classList.toggle("is-loading", vnState.voiceStatus === "loading");
@@ -760,6 +925,42 @@ function updateVnVoiceUi() {
     else if (vnState.voiceStatus === "playing") replayBtn.textContent = "⏹";
     else replayBtn.textContent = "▶";
   }
+}
+
+async function triggerBeatSfx(beatIndex, { manualReplay = false } = {}) {
+  const settings = vnState.ctx?.getSettings();
+  const beat = vnState.beats[beatIndex];
+
+  vnState.sfxRunId++;
+  const runId = vnState.sfxRunId;
+  stopActiveSfx();
+  vnState.sfxStatus = "idle";
+  vnState.sfxMeta = null;
+
+  if (
+    !beat ||
+    beat.kind !== "action" ||
+    !beat.sfxQuery ||
+    !settings?.freesoundApiKey?.trim() ||
+    (!manualReplay && settings.vnSfxEnabled === false)
+  ) {
+    updateVnSfxUi();
+    return;
+  }
+
+  prefetchUpcomingSfx(vnState.beats, beatIndex, settings.freesoundApiKey);
+
+  await playBeatSfx({
+    query: beat.sfxQuery,
+    apiKey: settings.freesoundApiKey,
+    volume: settings.vnSfxVolume ?? 0.6,
+    onStatusChange: (status, meta) => {
+      if (runId !== vnState.sfxRunId) return;
+      vnState.sfxStatus = status;
+      if (meta) vnState.sfxMeta = meta;
+      updateVnSfxUi();
+    },
+  });
 }
 
 async function triggerBeatVoice(beatIndex, { manualReplay = false } = {}) {
@@ -771,7 +972,14 @@ async function triggerBeatVoice(beatIndex, { manualReplay = false } = {}) {
   vnState.voiceRunId++;
   const runId = vnState.voiceRunId;
 
-  if (!msg || !beat || !beat.spokenText || !beat.voiceId || !settings?.fishApiKey?.trim()) {
+  if (
+    !msg ||
+    !beat ||
+    beat.kind !== "dialogue" ||
+    !beat.spokenText ||
+    !beat.voiceId ||
+    !settings?.fishApiKey?.trim()
+  ) {
     stopActiveAudio();
     vnState.voiceStatus = "idle";
     updateVnVoiceUi();
@@ -792,7 +1000,7 @@ async function triggerBeatVoice(beatIndex, { manualReplay = false } = {}) {
     if (runId !== vnState.voiceRunId || settings.vnAutoVoice === false) return;
     for (let j = beatIndex + 1; j < vnState.beats.length; j++) {
       const nextBeat = vnState.beats[j];
-      if (nextBeat?.spokenText && nextBeat?.voiceId) {
+      if (nextBeat?.kind === "dialogue" && nextBeat?.spokenText && nextBeat?.voiceId) {
         const nextKey = buildBeatCacheKey(msg, j, nextBeat, settings);
         prefetchVnBeatAudio({
           cacheKey: nextKey,
@@ -825,12 +1033,17 @@ async function triggerBeatVoice(beatIndex, { manualReplay = false } = {}) {
 
 // --- CURRENT BEAT RENDERING & NAVIGATION ---
 
-function renderCurrentBeat({ playVoice = true } = {}) {
+function renderCurrentBeat({ playVoice = true, playSfx = true } = {}) {
   const nameplate = $("vn-speaker-name");
   const box = $("vn-dialogue-box");
   const counterEl = $("vn-beat-counter");
   const prevBtn = $("btn-vn-prev-beat");
   const nextBtn = $("btn-vn-next-beat");
+
+  // Always immediately stop any previous beat's SFX when changing beats
+  stopActiveSfx();
+  vnState.sfxStatus = "idle";
+  vnState.sfxMeta = null;
 
   if (vnState.isLoadingReply) {
     stopTypewriter();
@@ -863,6 +1076,8 @@ function renderCurrentBeat({ playVoice = true } = {}) {
 
   const beat = vnState.beats[vnState.beatIndex];
   if (!beat) {
+    stopActiveAudio();
+    vnState.voiceStatus = "idle";
     $("vn-portrait-frame")?.classList.add("is-hidden");
     renderStageCharacters(null);
     if (nameplate) {
@@ -877,7 +1092,7 @@ function renderCurrentBeat({ playVoice = true } = {}) {
     return;
   }
 
-  // Nameplate styling
+  // Nameplate styling (strictly shown on dialogue / user beats; hidden on action beats)
   if (nameplate) {
     if (beat.kind === "dialogue") {
       nameplate.textContent = beat.speakerName;
@@ -891,7 +1106,7 @@ function renderCurrentBeat({ playVoice = true } = {}) {
     }
   }
 
-  // Stage spotlight + Facial portrait
+  // Stage spotlight + Facial portrait (strictly dialogue beats only)
   renderStageCharacters(beat.kind === "dialogue" ? beat.speakerKey : null);
   updateSpeakerPortrait(beat);
 
@@ -905,8 +1120,22 @@ function renderCurrentBeat({ playVoice = true } = {}) {
 
   updateVnOptionsBar();
 
-  if (playVoice) {
-    triggerBeatVoice(vnState.beatIndex, { manualReplay: false });
+  if (beat.kind === "dialogue") {
+    if (playVoice) {
+      triggerBeatVoice(vnState.beatIndex, { manualReplay: false });
+    } else {
+      stopActiveAudio();
+      vnState.voiceStatus = "idle";
+      updateVnVoiceUi();
+    }
+  } else {
+    // Action / user beat: stop any lingering voice and trigger action SFX if present
+    stopActiveAudio();
+    vnState.voiceStatus = "idle";
+    updateVnVoiceUi();
+    if (playSfx && beat.kind === "action") {
+      triggerBeatSfx(vnState.beatIndex, { manualReplay: false });
+    }
   }
 }
 
@@ -918,9 +1147,12 @@ function advanceBeat() {
     return;
   }
 
+  // Immediately stop active SFX as soon as user clicks to advance
+  stopActiveSfx();
+
   if (vnState.beatIndex < vnState.beats.length - 1) {
     vnState.beatIndex++;
-    renderCurrentBeat({ playVoice: true });
+    renderCurrentBeat({ playVoice: true, playSfx: true });
   } else {
     // At final beat -> gently pulse composer to invite user reply
     const input = $("vn-chat-input");
@@ -934,8 +1166,9 @@ function advanceBeat() {
 
 function stepBackBeat() {
   if (vnState.isLoadingReply || vnState.beatIndex <= 0) return;
+  stopActiveSfx();
   vnState.beatIndex--;
-  renderCurrentBeat({ playVoice: true });
+  renderCurrentBeat({ playVoice: true, playSfx: true });
 }
 
 function updateVnOptionsBar() {
@@ -992,6 +1225,7 @@ function updateVnOptionsBar() {
   }
 
   updateVnVoiceUi();
+  updateVnSfxUi();
 }
 
 // --- PUBLIC SYNC API FOR APP.JS ---
@@ -1005,6 +1239,7 @@ export async function toggleVnMode(forceState = null) {
   if (next === vnState.active) return;
 
   stopActiveAudio();
+  stopActiveSfx();
   stopTypewriter();
   vnState.active = next;
 
@@ -1019,7 +1254,7 @@ export async function toggleVnMode(forceState = null) {
   if (next) {
     await loadVnAssetsCache();
     vnState.displayedSpeakerKey = null;
-    await syncVnFromApp({ forceReload: true, autoPlayVoice: false });
+    await syncVnFromApp({ forceReload: true, autoPlayVoice: false, autoPlaySfx: false });
   } else {
     if (vnState.analysisAbort) {
       vnState.analysisAbort.abort();
@@ -1035,23 +1270,32 @@ export function notifyVnStreamStart() {
     vnState.analysisAbort.abort();
     vnState.analysisAbort = null;
   }
+  stopActiveSfx();
   vnState.isLoadingReply = true;
   vnState.currentMsgKey = null;
   renderStageBackground();
-  renderCurrentBeat({ playVoice: false });
+  renderCurrentBeat({ playVoice: false, playSfx: false });
 }
 
 export async function notifyVnStreamEnd(targetMsg, streamSucceeded) {
   if (!vnState.active) return;
   if (!targetMsg) {
     vnState.isLoadingReply = false;
-    renderCurrentBeat({ playVoice: false });
+    renderCurrentBeat({ playVoice: false, playSfx: false });
     return;
   }
-  await syncVnFromApp({ forceReload: true, autoPlayVoice: Boolean(streamSucceeded) });
+  await syncVnFromApp({
+    forceReload: true,
+    autoPlayVoice: Boolean(streamSucceeded),
+    autoPlaySfx: Boolean(streamSucceeded),
+  });
 }
 
-export async function syncVnFromApp({ forceReload = false, autoPlayVoice = false } = {}) {
+export async function syncVnFromApp({
+  forceReload = false,
+  autoPlayVoice = false,
+  autoPlaySfx = false,
+} = {}) {
   if (!vnState.active) return;
 
   const bot = vnState.ctx?.getActiveBot();
@@ -1066,16 +1310,19 @@ export async function syncVnFromApp({ forceReload = false, autoPlayVoice = false
     vnState.beats = [];
     vnState.beatIndex = 0;
     vnState.currentMsgKey = null;
-    renderCurrentBeat({ playVoice: false });
+    renderCurrentBeat({ playVoice: false, playSfx: false });
     return;
   }
 
   const lastMsg = chat.messages[chat.messages.length - 1];
   const rawText = lastMsg.swipes?.[lastMsg.activeSwipe] || "";
-  const msgKey = `${chat.id}:${lastMsg.id}:${lastMsg.activeSwipe}:${simpleHash(rawText)}`;
+  const sfxActiveFlag =
+    settings?.vnSfxEnabled !== false && Boolean(settings?.freesoundApiKey?.trim()) ? "1" : "0";
+  const msgKey = `${chat.id}:${lastMsg.id}:${lastMsg.activeSwipe}:sfx${sfxActiveFlag}:${simpleHash(rawText)}`;
 
   if (!forceReload && vnState.currentMsgKey === msgKey && !vnState.isLoadingReply) {
-    renderStageCharacters(vnState.beats[vnState.beatIndex]?.speakerKey || null);
+    const curBeat = vnState.beats[vnState.beatIndex];
+    renderStageCharacters(curBeat?.kind === "dialogue" ? curBeat.speakerKey : null);
     updateVnOptionsBar();
     return;
   }
@@ -1086,17 +1333,17 @@ export async function syncVnFromApp({ forceReload = false, autoPlayVoice = false
     vnState.beats = vnState.beatsCache.get(msgKey);
     vnState.beatIndex = 0;
     vnState.displayedSpeakerKey = null;
-    renderCurrentBeat({ playVoice: autoPlayVoice });
+    renderCurrentBeat({ playVoice: autoPlayVoice, playSfx: autoPlaySfx });
     return;
   }
 
-  // Parse message beats (shows loading beat briefly if Director is attributing multi-cast speakers)
+  // Parse message beats (runs single-pass Director during the P5R loading beat before Beat 1)
   if (vnState.analysisAbort) vnState.analysisAbort.abort();
   const controller = new AbortController();
   vnState.analysisAbort = controller;
 
   vnState.isLoadingReply = true;
-  renderCurrentBeat({ playVoice: false });
+  renderCurrentBeat({ playVoice: false, playSfx: false });
 
   try {
     const beats = await buildBeatsForMessage(
@@ -1120,12 +1367,12 @@ export async function syncVnFromApp({ forceReload = false, autoPlayVoice = false
     vnState.beats = beats;
     vnState.beatIndex = 0;
     vnState.displayedSpeakerKey = null;
-    renderCurrentBeat({ playVoice: autoPlayVoice });
+    renderCurrentBeat({ playVoice: autoPlayVoice, playSfx: autoPlaySfx });
   } catch (err) {
     if (err.name !== "AbortError") {
       vnState.isLoadingReply = false;
       vnState.ctx?.showToast(err.message || "Failed to prepare VN scene");
-      renderCurrentBeat({ playVoice: false });
+      renderCurrentBeat({ playVoice: false, playSfx: false });
     }
   } finally {
     if (vnState.analysisAbort === controller) {
@@ -1334,8 +1581,9 @@ function renderSpritesModalList() {
           vnState.assets.set(key, saved);
           renderSpritesModalList();
           if (vnState.active) {
-            renderStageCharacters(vnState.beats[vnState.beatIndex]?.speakerKey || null);
-            updateSpeakerPortrait(vnState.beats[vnState.beatIndex]);
+            const cur = vnState.beats[vnState.beatIndex];
+            renderStageCharacters(cur?.kind === "dialogue" ? cur.speakerKey : null);
+            updateSpeakerPortrait(cur);
           }
         };
         footer.appendChild(clearBtn);
@@ -1499,8 +1747,9 @@ export function initVn(ctx) {
       renderSpritesModalList();
       if (vnState.active) {
         vnState.displayedSpeakerKey = null;
-        renderStageCharacters(vnState.beats[vnState.beatIndex]?.speakerKey || null);
-        updateSpeakerPortrait(vnState.beats[vnState.beatIndex]);
+        const cur = vnState.beats[vnState.beatIndex];
+        renderStageCharacters(cur?.kind === "dialogue" ? cur.speakerKey : null);
+        updateSpeakerPortrait(cur);
       }
       ctx.showToast("Sprite saved");
     } catch {
@@ -1532,6 +1781,42 @@ export function initVn(ctx) {
     }
   };
 
+  // SFX Toggle (Freesound API v2)
+  $("btn-vn-sfx").onclick = async () => {
+    const settings = ctx.getSettings();
+    const nextVal = settings.vnSfxEnabled === false;
+    await ctx.updateSettings({ vnSfxEnabled: nextVal });
+    if (!nextVal) {
+      stopActiveSfx();
+      vnState.sfxStatus = "idle";
+      vnState.sfxMeta = null;
+      updateVnSfxUi();
+      ctx.showToast("VN SFX OFF");
+      return;
+    }
+
+    updateVnSfxUi();
+    if (!settings.freesoundApiKey?.trim()) {
+      ctx.showToast("SFX ON — add your Freesound API key in API & Backup Settings");
+      return;
+    }
+    ctx.showToast("VN SFX ON");
+    if (vnState.active && !vnState.isLoadingReply) {
+      await syncVnFromApp({ forceReload: false, autoPlayVoice: false, autoPlaySfx: true });
+    }
+  };
+
+  // Subtle SFX Feedback Pill (Click to Replay / Stop)
+  $("btn-vn-sfx-pill").onclick = () => {
+    if (isSfxPlaying() || vnState.sfxStatus === "loading") {
+      stopActiveSfx();
+      vnState.sfxStatus = "idle";
+      updateVnSfxUi();
+    } else {
+      triggerBeatSfx(vnState.beatIndex, { manualReplay: true });
+    }
+  };
+
   // Typewriter Speed Cycle
   $("btn-vn-speed").onclick = async () => {
     const cur = ctx.getSettings()?.vnTextSpeed || "normal";
@@ -1557,18 +1842,20 @@ export function initVn(ctx) {
     const msg = chat?.messages?.[chat.messages.length - 1];
     if (!msg || msg.activeSwipe <= 0) return;
     stopActiveAudio();
+    stopActiveSfx();
     msg.activeSwipe--;
     await saveChat(chat);
-    await syncVnFromApp({ forceReload: true, autoPlayVoice: true });
+    await syncVnFromApp({ forceReload: true, autoPlayVoice: true, autoPlaySfx: true });
   };
   $("btn-vn-swipe-next").onclick = async () => {
     const chat = ctx.getActiveChat();
     const msg = chat?.messages?.[chat.messages.length - 1];
     if (!msg || msg.activeSwipe >= msg.swipes.length - 1) return;
     stopActiveAudio();
+    stopActiveSfx();
     msg.activeSwipe++;
     await saveChat(chat);
-    await syncVnFromApp({ forceReload: true, autoPlayVoice: true });
+    await syncVnFromApp({ forceReload: true, autoPlayVoice: true, autoPlaySfx: true });
   };
 
   // VN Composer Input

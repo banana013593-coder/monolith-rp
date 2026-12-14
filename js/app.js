@@ -48,6 +48,8 @@ import {
   notifyVnStreamEnd,
 } from "./vn.js";
 
+import { stopActiveSfx, testFreesoundKey } from "./sfx.js";
+
 import {
   SUMMARY_TRIGGER_COUNT,
   SUMMARY_CHUNK_SIZE,
@@ -374,6 +376,7 @@ function renderChatList() {
     card.append(info, actions);
     card.addEventListener("click", () => {
       stopActiveAudio();
+      stopActiveSfx();
       state.activeChatId = chat.id;
       state.editingMsgId = null;
       renderChatList();
@@ -749,6 +752,7 @@ function makeMsgBtn(label, handler) {
 // --- BOT & CHAT ACTIONS ---
 async function selectBot(botId) {
   stopActiveAudio();
+  stopActiveSfx();
   state.activeBotId = botId;
   state.editingMsgId = null;
   state.chats = await getChatsByBot(botId);
@@ -1076,6 +1080,10 @@ function openSettingsModal() {
   $("setting-fish-proxy-url").value = state.settings.fishProxyUrl || "";
   $("setting-tts-director-model").value = state.settings.ttsDirectorModel || "";
   $("setting-tts-use-director").checked = state.settings.ttsUseDirector !== false;
+  $("setting-freesound-api-key").value = state.settings.freesoundApiKey || "";
+  const sfxPct = Math.round((state.settings.vnSfxVolume ?? 0.6) * 100);
+  $("setting-sfx-volume").value = String(sfxPct);
+  $("setting-sfx-volume-val").textContent = `${sfxPct}%`;
   renderSyncStatus();
   $("modal-settings").classList.remove("hidden");
 }
@@ -1273,10 +1281,33 @@ function bindEvents() {
       fishProxyUrl: $("setting-fish-proxy-url").value.trim(),
       ttsDirectorModel: $("setting-tts-director-model").value.trim(),
       ttsUseDirector: $("setting-tts-use-director").checked,
+      freesoundApiKey: $("setting-freesound-api-key").value.trim(),
+      vnSfxVolume: Math.max(0, Math.min(1, Number($("setting-sfx-volume").value) / 100)),
     });
     $("modal-settings").classList.add("hidden");
     renderRightSidebarControls();
     showToast("Settings saved");
+  };
+
+  $("setting-sfx-volume").addEventListener("input", (e) => {
+    $("setting-sfx-volume-val").textContent = `${e.target.value}%`;
+  });
+
+  $("btn-test-sfx").onclick = async () => {
+    const key = $("setting-freesound-api-key").value.trim();
+    const vol = Number($("setting-sfx-volume").value) / 100;
+    const btn = $("btn-test-sfx");
+    btn.disabled = true;
+    btn.textContent = "⏳";
+    try {
+      const hit = await testFreesoundKey(key, vol);
+      showToast(`SFX ready: ${hit.name}`);
+    } catch (err) {
+      showToast(err.message || "Freesound test failed");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "▶ Test";
+    }
   };
 
   $("btn-export-json").onclick = async () => {

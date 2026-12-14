@@ -17,6 +17,9 @@ const DEFAULT_SETTINGS = {
   lastSyncAt: 0,
   vnAutoVoice: true,
   vnTextSpeed: "normal",
+  freesoundApiKey: "",
+  vnSfxEnabled: true,
+  vnSfxVolume: 0.6,
 };
 
 let dbPromise = null;
@@ -200,6 +203,7 @@ export async function exportDatabase(includeApiKey = false) {
   if (!includeApiKey) {
     exportedSettings.apiKey = "";
     exportedSettings.fishApiKey = "";
+    exportedSettings.freesoundApiKey = "";
   }
   exportedSettings.gistToken = ""; // Never export or push GitHub PAT
   exportedSettings.lastSyncAction = ""; // Keep last sync reminder local per device
@@ -228,6 +232,8 @@ export async function importDatabase(jsonData) {
     apiKey: jsonData.settings?.apiKey || currentSettings.apiKey,
     fishApiKey: jsonData.settings?.fishApiKey || currentSettings.fishApiKey || "",
     fishProxyUrl: jsonData.settings?.fishProxyUrl || currentSettings.fishProxyUrl || "",
+    freesoundApiKey: jsonData.settings?.freesoundApiKey || currentSettings.freesoundApiKey || "",
+    freesoundApiKey: jsonData.settings?.freesoundApiKey || currentSettings.freesoundApiKey || "",
     gistToken: currentSettings.gistToken || "",
     gistId: jsonData.settings?.gistId || currentSettings.gistId || "",
     lastSyncAction: currentSettings.lastSyncAction || "",

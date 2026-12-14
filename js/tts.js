@@ -1004,6 +1004,106 @@ export async function analyzeDialogueForVn({
   });
 }
 
+// Single-pass VN Scene Director: assigns speaker + tone cue on DIALOGUE beats
+// and selective 2-3 word Freesound SFX queries on ACTION beats before Beat 1 opens.
+export async function analyzeSceneForVn({
+  beats,
+  castNames,
+  bot,
+  chat,
+  settings,
+  includeSfx = false,
+  signal,
+}) {
+  const dedicatedSlug = settings?.ttsDirectorModel?.trim();
+  const model =
+    dedicatedSlug ||
+    settings?.summaryModel?.trim() ||
+    chat?.settings?.modelSlug?.trim() ||
+    bot?.modelSlug?.trim() ||
+    settings?.chatModel?.trim();
+
+  if (!settings?.apiKey?.trim() || !model || !Array.isArray(beats) || beats.length === 0) {
+    return null;
+  }
+
+  const hasDialogue = beats.some((b) => b.kind === "dialogue");
+  const hasAction = beats.some((b) => b.kind === "action");
+  if (!hasDialogue && !(includeSfx && hasAction)) return null;
+
+  const castLine =
+    castNames?.length > 0
+      ? `Cast names: ${castNames.join(", ")}.`
+      : `Main speaker: ${extractCleanCharacterName(bot.name)}.`;
+
+  const numberedBeats = beats
+    .map((b, idx) => `[${idx}] ${b.kind.toUpperCase()}: ${b.text}`)
+    .join("\n");
+
+  const rules = [
+    `Analyze these numbered visual novel beats in exact chronological order.`,
+    castLine,
+    `Rules:`,
+  ];
+
+  if (hasDialogue) {
+    rules.push(
+      `- For every DIALOGUE beat: identify WHO speaks using the exact cast name above ("default" ONLY if unlisted), and put 1-4 grounded vocal tone words in "cue" (or "" if neutral).`
+    );
+  }
+
+  if (includeSfx && hasAction) {
+    rules.push(
+      `- For every ACTION beat: ONLY if the beat contains a distinct, concrete audible physical sound event (e.g., door slam, footsteps, thunder, glass shatter, knife unsheathe, rain, lock click, slap, heartbeat), provide a concise 2-3 word Freesound search query in "sfx" (lowercase, concrete nouns/verbs, no filler words).`
+    );
+    rules.push(
+      `- Use "sfx": "" for silent thoughts, stares, glances, facial expressions, quiet posture shifts, or vague mood—be selective and never spam every beat.`
+    );
+  }
+
+  const schemaExample = includeSfx
+    ? `[{"i":0,"sfx":"heavy door slam"},{"i":1,"speaker":"Exact Name","cue":"tense, hushed"}]`
+    : `[{"i":1,"speaker":"Exact Name","cue":"tense, hushed"}]`;
+
+  rules.push(`Return ONLY a JSON array containing one object per annotated beat:`);
+  rules.push(schemaExample);
+
+  const messages = [
+    { role: "system", content: rules.join("\n") },
+    { role: "user", content: numberedBeats },
+  ];
+
+  const raw = await requestCompletion({
+    apiKey: settings.apiKey,
+    model,
+    messages,
+    temperature: 0.2,
+    maxTokens: 2048,
+    useProviderOrder: false,
+    signal,
+  });
+
+  const items = parseDirectorJson(raw);
+  const byIndex = new Map();
+
+  for (const item of items) {
+    const idx = Number(item?.i);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= beats.length) continue;
+    byIndex.set(idx, {
+      speaker: String(item?.speaker || "").trim(),
+      cue: cleanCue(item?.cue),
+      sfx: String(item?.sfx || "")
+        .replace(/[^\w\s-]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .toLowerCase()
+        .slice(0, 42),
+    });
+  }
+
+  return byIndex;
+}
+
 export async function prefetchVnBeatAudio({ cacheKey, voiceId, cue, text, settings }) {
   const cleanText = cleanSpokenText(text);
   if (!cleanText || !voiceId || !settings?.fishApiKey?.trim()) return null;
