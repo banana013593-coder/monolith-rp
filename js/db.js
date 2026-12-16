@@ -20,6 +20,7 @@ const DEFAULT_SETTINGS = {
   freesoundApiKey: "",
   vnSfxEnabled: true,
   vnSfxVolume: 0.6,
+  wildCardModel: "",
 };
 
 let dbPromise = null;
@@ -154,6 +155,8 @@ export async function saveChat(chat) {
     parentChatId: null,
     summaryBlocks: [], // Reserved for Phase 4
     archivedCount: 0,  // Reserved for Phase 4
+    wildCards: [],
+    wildCardTurnCounter: 0,
     settings: {
       length: "medium",
       difficulty: 2,
@@ -163,6 +166,8 @@ export async function saveChat(chat) {
       disabledLoreIds: [],
       fallbackMode: "inherit",
       vnBackgroundId: "",
+      wildCardEnabled: true,
+      wildCardInterval: 3,
     },
     createdAt: now,
     ...chat,

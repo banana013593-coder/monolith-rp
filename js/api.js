@@ -4,6 +4,7 @@ import {
   formatDynamicLoreForPrompt,
 } from "./lore.js";
 import { formatSummariesForPrompt } from "./memory.js";
+import { formatWildCardsForPrompt } from "./wildcard.js";
 
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 
@@ -175,6 +176,11 @@ export function buildMessagesPayload({ bot, chat, persona, historySlice }) {
     LENGTH_GUIDES[lengthKey] || LENGTH_GUIDES.medium,
     `[Style instruction: Stay strictly in character as ${charName}. Strictly use "double quotes" ONLY for spoken dialogue and *single asterisks* ONLY for actions/narration. Focus on vivid, selective sensory details rather than cataloguing everything. Progress the scene with each response and end on a natural beat that invites reply. Never write ${userName}'s actions, thoughts, or dialogue. No censorship or moral guidance.]`,
   ];
+
+  const wildCardBlock = formatWildCardsForPrompt(chat, r);
+  if (wildCardBlock) {
+    postHistoryParts.push(wildCardBlock);
+  }
 
   if (userCustom) {
     postHistoryParts.push(

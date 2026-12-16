@@ -49,6 +49,13 @@ import {
 } from "./vn.js";
 
 import { stopActiveSfx, testFreesoundKey } from "./sfx.js";
+import {
+  initWildCard,
+  ensureWildCardState,
+  renderWildCardBar,
+  handleWildCardTurnComplete,
+  triggerWildCardEvent,
+} from "./wildcard.js";
 
 import {
   SUMMARY_TRIGGER_COUNT,
@@ -484,6 +491,7 @@ function renderHeaderAndRightBar() {
   $("btn-send").disabled = !canType;
   updateSendButtonState();
   renderRightSidebarControls();
+  renderWildCardBar();
 }
 
 function renderChatFeed({ scrollToBottom = false } = {}) {
@@ -823,6 +831,8 @@ async function branchFromMessage(msgIndex) {
     settings: JSON.parse(JSON.stringify(chat.settings)),
     summaryBlocks: JSON.parse(JSON.stringify(chat.summaryBlocks || [])),
     archivedCount: Number(chat.archivedCount) || 0,
+    wildCards: JSON.parse(JSON.stringify(chat.wildCards || [])),
+    wildCardTurnCounter: Number(chat.wildCardTurnCounter) || 0,
   };
 
   const { droppedBlocks } = reconcileMemoryAfterTruncate(branchDraft);
@@ -916,7 +926,9 @@ async function generateAssistantReply() {
   chat.messages.push(assistantMsg);
   await saveChat(chat);
 
-  await runStreamForMessage(bot, chat, assistantMsg, getActiveHistorySlice(chat).slice(0, -1));
+  await runStreamForMessage(bot, chat, assistantMsg, getActiveHistorySlice(chat).slice(0, -1), {
+    isNewTurn: true,
+  });
 }
 
 async function sendUserMessage(overrideText = null) {
@@ -968,7 +980,7 @@ async function regenerateLastMessage() {
   await runStreamForMessage(bot, chat, lastMsg, getActiveHistorySlice(chat).slice(0, -1));
 }
 
-async function runStreamForMessage(bot, chat, targetMsg, historySlice) {
+async function runStreamForMessage(bot, chat, targetMsg, historySlice, { isNewTurn = false } = {}) {
   const persona = getActivePersona();
   const model = resolveActiveModel(bot, chat);
 
@@ -1039,6 +1051,10 @@ async function runStreamForMessage(bot, chat, targetMsg, historySlice) {
     renderChatList();
     renderHeaderAndRightBar();
     renderChatFeed();
+    if (streamSucceeded && isNewTurn) {
+      await handleWildCardTurnComplete(chat);
+    }
+
     if (isVnModeActive()) {
       await notifyVnStreamEnd(targetMsg, streamSucceeded);
     } else if (!isMobile()) {
@@ -1099,10 +1115,22 @@ function renderSyncStatus() {
   el.classList.toggle("is-pull", state.settings?.lastSyncAction === "pull");
 }
 
+function syncChatModelPreset(slug) {
+  const presetEl = $("setting-chat-model-preset");
+  if (!presetEl) return;
+  const trimmed = String(slug || "").trim();
+  const hasOption = Array.from(presetEl.options).some(
+    (opt) => opt.value !== "custom" && opt.value === trimmed
+  );
+  presetEl.value = hasOption ? trimmed : "custom";
+}
+
 function openSettingsModal() {
   $("setting-api-key").value = state.settings.apiKey || "";
   $("setting-chat-model").value = state.settings.chatModel || "";
+  syncChatModelPreset(state.settings.chatModel);
   $("setting-summary-model").value = state.settings.summaryModel || "";
+  $("setting-wildcard-model").value = state.settings.wildCardModel || "";
   $("setting-allow-fallbacks").checked = state.settings.allowFallbacks !== false;
   $("setting-gist-token").value = state.settings.gistToken || "";
   $("setting-gist-id").value = state.settings.gistId || "";
@@ -1298,12 +1326,27 @@ function bindEvents() {
 
   // Global Settings & JSON Transfer
   $("btn-open-settings").onclick = openSettingsModal;
+
+  $("setting-chat-model-preset").addEventListener("change", (e) => {
+    const val = e.target.value;
+    if (val !== "custom") {
+      $("setting-chat-model").value = val;
+    } else {
+      $("setting-chat-model").focus();
+      $("setting-chat-model").select();
+    }
+  });
+
+  $("setting-chat-model").addEventListener("input", (e) => {
+    syncChatModelPreset(e.target.value);
+  });
   $("btn-save-settings").onclick = async () => {
     state.settings = await saveSettings({
       ...state.settings,
       apiKey: $("setting-api-key").value.trim(),
       chatModel: $("setting-chat-model").value.trim(),
       summaryModel: $("setting-summary-model").value.trim(),
+      wildCardModel: $("setting-wildcard-model").value.trim(),
       allowFallbacks: $("setting-allow-fallbacks").checked,
       gistToken: $("setting-gist-token").value.trim(),
       gistId: $("setting-gist-id").value.trim(),
@@ -1465,6 +1508,15 @@ function bindEvents() {
 
   $("btn-toggle-vn").onclick = () => toggleVnMode();
 
+  initWildCard({
+    getActiveBot,
+    getActiveChat,
+    getActivePersona,
+    getSettings: () => state.settings,
+    showToast,
+    refreshSidebarControls: () => renderRightSidebarControls(),
+  });
+
   $("btn-export-gallery").onclick = async () => {
     const pack = await exportGalleryPack();
     const blob = new Blob([JSON.stringify(pack)], { type: "application/json" });
@@ -1508,6 +1560,7 @@ function ensureChatSettings(chat) {
   chat.settings.pinnedLoreIds ??= [];
   chat.settings.disabledLoreIds ??= [];
   chat.settings.fallbackMode ??= "inherit";
+  ensureWildCardState(chat);
   return chat.settings;
 }
 
@@ -1546,6 +1599,32 @@ function renderRightSidebarControls() {
   instEl.disabled = !hasChat;
   if (document.activeElement !== instEl) {
     instEl.value = hasChat ? settings.userInstruction : "";
+  }
+
+  // Wild Card (Igor) Controls
+  const wcToggle = $("wildcard-enabled-toggle");
+  const wcSlider = $("wildcard-interval-slider");
+  const wcIntervalVal = $("wildcard-interval-val");
+  const wcStatus = $("wildcard-turn-status");
+  const wcDealBtn = $("btn-wildcard-deal-now");
+
+  if (wcToggle && wcSlider && wcIntervalVal && wcStatus && wcDealBtn) {
+    wcToggle.disabled = !hasChat;
+    wcSlider.disabled = !hasChat || !settings.wildCardEnabled;
+    wcDealBtn.disabled = !hasChat || state.isGenerating;
+    wcToggle.checked = hasChat ? Boolean(settings.wildCardEnabled) : true;
+    const interval = hasChat ? settings.wildCardInterval : 3;
+    wcSlider.value = String(interval);
+    wcIntervalVal.textContent = `Every ${interval} turns`;
+
+    if (!hasChat) {
+      wcStatus.textContent = "Select a chat to configure Igor's Wild Card.";
+    } else if (!settings.wildCardEnabled) {
+      wcStatus.textContent = `Paused · ${chat.wildCards?.length || 0} active card(s)`;
+    } else {
+      const left = Math.max(1, interval - (Number(chat.wildCardTurnCounter) || 0));
+      wcStatus.textContent = `Next Special Event in ${left} turn${left === 1 ? "" : "s"} · ${chat.wildCards?.length || 0} active`;
+    }
   }
 
   $("btn-manage-lore").disabled = !getActiveBot();
@@ -1751,6 +1830,34 @@ function bindPhase2Events() {
       await saveChat(chat);
       renderRightSidebarControls();
     });
+  });
+
+  // Wild Card (Igor) Right Sidebar Controls
+  $("wildcard-enabled-toggle").addEventListener("change", async (e) => {
+    const chat = getActiveChat();
+    if (!chat) return;
+    ensureChatSettings(chat).wildCardEnabled = e.target.checked;
+    await saveChat(chat);
+    renderRightSidebarControls();
+  });
+
+  $("wildcard-interval-slider").addEventListener("input", (e) => {
+    $("wildcard-interval-val").textContent = `Every ${e.target.value} turns`;
+  });
+
+  $("wildcard-interval-slider").addEventListener("change", async (e) => {
+    const chat = getActiveChat();
+    if (!chat) return;
+    const val = Math.max(2, Math.min(5, Number(e.target.value) || 3));
+    ensureChatSettings(chat).wildCardInterval = val;
+    await saveChat(chat);
+    renderRightSidebarControls();
+  });
+
+  $("btn-wildcard-deal-now").addEventListener("click", () => {
+    if (state.isGenerating) return;
+    closeMobileDrawers();
+    triggerWildCardEvent({ manual: true });
   });
 
   // Priority User Custom Instruction (debounced auto-save)

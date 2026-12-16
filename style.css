@@ -2761,3 +2761,543 @@ select:focus {
     height: 33px;
   }
 }
+
+/* ===== WILD CARD (IGOR): TOP BAR, SPECIAL EVENT BANNER & 3D CARD FLIP ===== */
+.chat-workspace.is-vn-mode .wc-active-bar {
+  display: none !important;
+}
+
+.wc-active-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  background: #101014;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.wc-deck-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.wc-deck-btn:hover {
+  border-color: var(--accent);
+}
+
+.wc-active-list {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex: 1;
+  min-width: 0;
+}
+
+.wc-active-list::-webkit-scrollbar {
+  display: none;
+}
+
+.wc-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 0.12s, border-color 0.15s;
+}
+
+.wc-chip:hover {
+  transform: translateY(-1px);
+}
+
+.wc-chip-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.wc-chip.is-bless {
+  border-color: #265947;
+  background: #10201a;
+}
+.wc-chip.is-bless .wc-chip-dot { background: #34d399; }
+.wc-chip.is-bless .wc-chip-pct { color: #6ee7b7; }
+
+.wc-chip.is-curse {
+  border-color: #6b2935;
+  background: #211216;
+}
+.wc-chip.is-curse .wc-chip-dot { background: #f43f5e; }
+.wc-chip.is-curse .wc-chip-pct { color: #fda4af; }
+
+.wc-chip.is-unique {
+  border-color: #5b3b8c;
+  background: #1b1429;
+}
+.wc-chip.is-unique .wc-chip-dot { background: #c084fc; }
+.wc-chip.is-unique .wc-chip-pct { color: #e9d5ff; }
+
+.wc-chip-turns {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.06);
+  padding: 1px 5px;
+  border-radius: 999px;
+}
+
+/* Fullscreen Special Event Overlay */
+.wc-overlay {
+  position: fixed;
+  inset: 0;
+  background: radial-gradient(circle at 50% 42%, rgba(28, 16, 24, 0.94), rgba(6, 6, 9, 0.97));
+  backdrop-filter: blur(8px);
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  overflow-y: auto;
+}
+
+/* Phase 1: Sliding SPECIAL EVENT Banner */
+.wc-event-banner {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.wc-banner-stripe {
+  width: 100%;
+  max-width: 780px;
+  padding: 28px 24px;
+  text-align: center;
+  background: linear-gradient(90deg, transparent 0%, #161015 12%, #1d1118 50%, #161015 88%, transparent 100%);
+  border-top: 2px solid var(--accent);
+  border-bottom: 2px solid var(--accent);
+  box-shadow: 0 0 48px rgba(184, 50, 64, 0.35);
+}
+
+.wc-event-banner.is-entering .wc-banner-stripe {
+  animation: wcBannerSlideIn 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.wc-event-banner.is-leaving .wc-banner-stripe {
+  animation: wcBannerSlideOut 0.25s ease-in forwards;
+}
+
+@keyframes wcBannerSlideIn {
+  0% {
+    opacity: 0;
+    transform: translateX(-110%) skewX(-8deg);
+  }
+  70% {
+    opacity: 1;
+    transform: translateX(3%) skewX(-3deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) skewX(0deg);
+  }
+}
+
+@keyframes wcBannerSlideOut {
+  0% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(60%) scale(0.95);
+  }
+}
+
+.wc-banner-kicker {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 3px;
+  color: #f08a95;
+  margin-bottom: 6px;
+}
+
+.wc-banner-title {
+  font-size: clamp(30px, 6vw, 52px);
+  font-weight: 900;
+  letter-spacing: 5px;
+  color: #fff;
+  text-shadow: 4px 4px 0 var(--accent);
+  transform: skewX(-8deg);
+}
+
+.wc-banner-sub {
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+/* Phase 2: 3-Card Stage */
+.wc-deal-stage {
+  width: 100%;
+  max-width: 880px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+  animation: wcStageFadeIn 0.32s ease;
+}
+
+@keyframes wcStageFadeIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.wc-stage-header {
+  text-align: center;
+}
+
+.wc-stage-kicker {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 2.5px;
+  color: #f08a95;
+}
+
+.wc-stage-title {
+  font-size: 24px;
+  font-weight: 800;
+  color: #fff;
+  margin-top: 2px;
+}
+
+.wc-stage-subtitle {
+  margin-top: 6px;
+  font-size: 13.5px;
+  color: var(--text-muted);
+  font-style: italic;
+  max-width: 560px;
+}
+
+.wc-cards-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+  perspective: 1200px;
+}
+
+.wc-tarot-slot {
+  background: transparent;
+  border: none;
+  padding: 0;
+  height: 340px;
+  cursor: pointer;
+  perspective: 1200px;
+  text-align: left;
+  font-family: inherit;
+  color: var(--text);
+  opacity: 0;
+  animation: wcCardEnter 0.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  transition: transform 0.2s ease, opacity 0.25s ease;
+}
+
+@keyframes wcCardEnter {
+  from { opacity: 0; transform: translateY(24px) scale(0.94); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.wc-tarot-slot:not(.is-flipped):not(.is-unchosen):hover {
+  transform: translateY(-8px);
+}
+
+.wc-tarot-slot.is-unchosen {
+  opacity: 0.32 !important;
+  cursor: default;
+  transform: scale(0.94);
+}
+
+.wc-tarot-slot.is-chosen {
+  cursor: default;
+  transform: translateY(-6px) scale(1.03);
+}
+
+.wc-tarot-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.wc-tarot-slot.is-flipped .wc-tarot-inner {
+  transform: rotateY(180deg);
+}
+
+.wc-tarot-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+/* Face-Down Back (Hides Type & Effect Completely) */
+.wc-tarot-back {
+  background: linear-gradient(155deg, #161622 0%, #0b0b12 60%, #180f16 100%);
+  border: 2px solid #35354a;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.65);
+  padding: 12px;
+  display: flex;
+}
+
+.wc-tarot-slot:not(.is-flipped):not(.is-unchosen):hover .wc-tarot-back {
+  border-color: var(--accent);
+  box-shadow: 0 14px 36px rgba(184, 50, 64, 0.32);
+}
+
+.wc-back-frame {
+  flex: 1;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 9px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  position: relative;
+  background: radial-gradient(circle at 50% 48%, rgba(184, 50, 64, 0.14), transparent 68%);
+}
+
+.wc-back-numeral {
+  position: absolute;
+  top: 12px;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 2px;
+  color: var(--text-muted);
+}
+
+.wc-back-emblem {
+  font-size: 46px;
+  color: #f08a95;
+  text-shadow: 0 0 22px rgba(184, 50, 64, 0.65);
+}
+
+.wc-back-label {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 4px;
+  color: var(--text);
+}
+
+.wc-back-sub {
+  position: absolute;
+  bottom: 14px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+/* Revealed Front Face */
+.wc-tarot-front {
+  transform: rotateY(180deg);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: #121218;
+  border: 2px solid var(--border);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.75);
+}
+
+.wc-tarot-front.is-bless {
+  background: linear-gradient(160deg, #0f211b 0%, #101417 65%);
+  border-color: #34d399;
+  box-shadow: 0 0 32px rgba(52, 211, 153, 0.25);
+}
+
+.wc-tarot-front.is-curse {
+  background: linear-gradient(160deg, #241016 0%, #121014 65%);
+  border-color: #f43f5e;
+  box-shadow: 0 0 32px rgba(244, 63, 94, 0.28);
+}
+
+.wc-tarot-front.is-unique {
+  background: linear-gradient(160deg, #211333 0%, #13111a 60%, #241018 100%);
+  border-color: #c084fc;
+  box-shadow: 0 0 34px rgba(192, 132, 252, 0.3);
+}
+
+.wc-front-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.wc-type-badge {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  text-transform: uppercase;
+}
+
+.wc-type-badge.is-bless { background: #13382b; color: #6ee7b7; border: 1px solid #2e7a5f; }
+.wc-type-badge.is-curse { background: #3b151e; color: #fda4af; border: 1px solid #8c2d3e; }
+.wc-type-badge.is-unique { background: #311d4d; color: #e9d5ff; border: 1px solid #7e4fc4; }
+
+.wc-front-turns {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.wc-front-pct {
+  font-size: 24px;
+  font-weight: 900;
+  letter-spacing: 0.4px;
+  line-height: 1.1;
+}
+
+.wc-front-pct.is-bless,
+.wc-deck-pct.is-bless { color: #6ee7b7; }
+.wc-front-pct.is-curse,
+.wc-deck-pct.is-curse { color: #fda4af; }
+.wc-front-pct.is-unique,
+.wc-deck-pct.is-unique { color: #e9d5ff; font-size: 19px; }
+
+.wc-front-title {
+  font-size: 16px;
+  font-weight: 800;
+  color: #fff;
+  line-height: 1.25;
+}
+
+.wc-front-effect {
+  flex: 1;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+  overflow-y: auto;
+}
+
+.wc-front-quote {
+  font-size: 11.5px;
+  font-style: italic;
+  color: var(--text-muted);
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  padding-top: 8px;
+}
+
+.wc-stage-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+}
+
+/* Active Deck Inspector Modal */
+.wc-deck-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wc-deck-card {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wc-deck-card.is-bless { border-left-color: #34d399; }
+.wc-deck-card.is-curse { border-left-color: #f43f5e; }
+.wc-deck-card.is-unique { border-left-color: #c084fc; }
+
+.wc-deck-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wc-deck-pct {
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.wc-deck-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #fff;
+}
+
+.wc-deck-effect {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.wc-deck-quote {
+  font-size: 12px;
+  font-style: italic;
+  color: var(--text-muted);
+}
+
+.wc-deck-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+@media (max-width: 720px) {
+  .wc-cards-grid {
+    grid-template-columns: 1fr;
+    max-width: 320px;
+    gap: 12px;
+  }
+
+  .wc-tarot-slot {
+    height: 215px;
+  }
+
+  .wc-tarot-slot.is-flipped {
+    height: 290px;
+  }
+}

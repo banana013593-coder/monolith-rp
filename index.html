@@ -91,6 +91,14 @@
         </div>
       </header>
 
+      <!-- ACTIVE WILD CARDS BAR (TOP OF PANEL) -->
+      <div id="wildcard-active-bar" class="wc-active-bar hidden">
+        <button type="button" id="btn-wc-open-deck" class="wc-deck-btn" title="Inspect active Wild Cards">
+          🃏 <span id="wildcard-deck-count">0</span>
+        </button>
+        <div id="wildcard-active-list" class="wc-active-list"></div>
+      </div>
+
       <section id="chat-feed" class="chat-feed">
         <div class="empty-state">
           <h2>Ready to Roleplay</h2>
@@ -281,6 +289,24 @@
           </div>
           <button type="button" id="btn-open-memory" class="btn btn-secondary btn-sm">Blocks</button>
         </div>
+
+        <hr class="divider" />
+
+        <div class="control-group">
+          <div class="lore-panel-header" style="margin-bottom:6px;">
+            <div class="lore-panel-title">Wild Card (Igor)</div>
+            <button type="button" id="btn-wildcard-deal-now" class="btn btn-secondary btn-sm">🃏 Deal Now</button>
+          </div>
+          <label class="checkbox-row" style="margin-top:0; margin-bottom:8px;">
+            <input type="checkbox" id="wildcard-enabled-toggle" checked />
+            <span>Enable Special Events</span>
+          </label>
+          <div class="sfx-volume-row">
+            <input type="range" id="wildcard-interval-slider" min="2" max="5" step="1" value="3" />
+            <span id="wildcard-interval-val" class="sfx-volume-val" style="min-width:82px;">Every 3 turns</span>
+          </div>
+          <small id="wildcard-turn-status" class="hint">Next Special Event in 3 turns · 0 active</small>
+        </div>
       </div>
     </aside>
   </div>
@@ -399,13 +425,24 @@
 
         <div class="control-group">
           <label for="setting-chat-model">Default Chat Model Slug</label>
-          <input type="text" id="setting-chat-model" placeholder="deepseek/deepseek-chat-v3-0324" />
+          <select id="setting-chat-model-preset" style="margin-bottom:6px;">
+            <option value="z-ai/glm-4.7">GLM 4.7 (z-ai/glm-4.7)</option>
+            <option value="xiaomi/mimo-v2.6-pro">Xiaomi MiMo V2.6 Pro (xiaomi/mimo-v2.6-pro)</option>
+            <option value="custom">Custom Slug...</option>
+          </select>
+          <input type="text" id="setting-chat-model" placeholder="z-ai/glm-4.7" />
         </div>
 
         <div class="control-group">
           <label for="setting-summary-model">Dedicated Summarizer Model Slug (Phase 4)</label>
           <input type="text" id="setting-summary-model" placeholder="deepseek/deepseek-chat-v3-0324" />
           <small class="hint">Used for 40-message memory compression.</small>
+        </div>
+
+        <div class="control-group">
+          <label for="setting-wildcard-model">Wild Card (Igor) Model Slug (Optional)</label>
+          <input type="text" id="setting-wildcard-model" placeholder="e.g., google/gemini-2.5-flash-lite (blank = Summarizer/Chat)" />
+          <small class="hint">Generates the 3 Special Event fate cards from recent chat context.</small>
         </div>
 
         <div class="control-group">
@@ -776,6 +813,50 @@
           <button type="button" class="filter-chip" data-log-tab="history">Recent Chat Log</button>
         </div>
         <div id="vn-log-body" class="vn-log-body"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- WILD CARD (IGOR): SPECIAL EVENT & 3-CARD BLIND DEAL OVERLAY -->
+  <div id="wildcard-overlay" class="wc-overlay hidden">
+    <!-- Phase 1: Dramatic Sliding Title Banner -->
+    <div id="wc-event-banner" class="wc-event-banner">
+      <div class="wc-banner-stripe">
+        <div class="wc-banner-kicker">IGOR WATCHES FROM BEYOND THE VEIL</div>
+        <div class="wc-banner-title">SPECIAL EVENT</div>
+        <div class="wc-banner-sub">Shuffling three blind threads of fate...</div>
+      </div>
+    </div>
+
+    <!-- Phase 2: 3 Face-Down Cards & Flip Reveal -->
+    <div id="wc-deal-stage" class="wc-deal-stage hidden">
+      <div class="wc-stage-header">
+        <div class="wc-stage-kicker">SPECIAL EVENT · WILD CARD</div>
+        <h2 class="wc-stage-title">Igor's Deal</h2>
+        <p id="wc-stage-subtitle" class="wc-stage-subtitle">Choose one card blindly.</p>
+      </div>
+
+      <div id="wc-cards-grid" class="wc-cards-grid"></div>
+
+      <div class="wc-stage-actions">
+        <button type="button" id="btn-wc-accept" class="btn btn-primary hidden">Accept Fate</button>
+        <button type="button" id="btn-wc-skip" class="btn btn-ghost btn-sm">Decline Deal</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: ACTIVE WILD CARDS INSPECTOR -->
+  <div id="modal-wildcard-deck" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h3>Active Wild Cards</h3>
+          <small class="hint" style="margin-top:2px;">Injected into the story automatically. After its turns finish, each card has a 50% chance to fade per turn.</small>
+        </div>
+        <button class="icon-btn modal-close" data-close="modal-wildcard-deck">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="wildcard-deck-list" class="wc-deck-list"></div>
       </div>
     </div>
   </div>
