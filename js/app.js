@@ -1546,9 +1546,11 @@ function bindEvents() {
 // ===== PHASE 2: RIGHT SIDEBAR CONTROLS & LOREBOOK =====
 
 const DIFFICULTY_HINTS = {
+  0: "Devoted (Extreme): deep prompt override — drops resistance and yields effortlessly to your lead.",
   1: "Pliant: warmly receptive and easily swooned by your lead.",
   2: "Balanced: natural reactions, neither overly submissive nor stubborn.",
   3: "Strict Autonomy: independent motives, firm boundaries, pushes back.",
+  4: "Deadlock (Extreme): deep prompt override — unfair odds, zero plot armor, ruthless individuality.",
 };
 
 function ensureChatSettings(chat) {
@@ -1587,12 +1589,12 @@ function renderRightSidebarControls() {
   });
 
   // Difficulty buttons
-  const diffVal = hasChat ? Number(settings.difficulty) : 2;
+  const diffVal = hasChat && settings.difficulty != null ? Number(settings.difficulty) : 2;
   document.querySelectorAll("#difficulty-selector .seg-btn").forEach((btn) => {
     btn.disabled = !hasChat;
     btn.classList.toggle("active", hasChat && Number(btn.dataset.difficulty) === diffVal);
   });
-  $("difficulty-hint").textContent = DIFFICULTY_HINTS[diffVal] || DIFFICULTY_HINTS[2];
+  $("difficulty-hint").textContent = DIFFICULTY_HINTS[diffVal] ?? DIFFICULTY_HINTS[2];
 
   // Priority User Custom Instruction
   const instEl = $("user-custom-instruction");

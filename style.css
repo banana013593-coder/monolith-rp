@@ -877,6 +877,53 @@ select:focus {
   cursor: not-allowed;
 }
 
+.segmented-control-5 {
+  grid-template-columns: repeat(5, 1fr);
+  gap: 3px;
+}
+
+.seg-btn-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 5px 2px;
+  line-height: 1.15;
+}
+
+.seg-num {
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.seg-lbl {
+  font-size: 9.5px;
+  font-weight: 600;
+  opacity: 0.85;
+}
+
+.seg-btn.is-extreme-low:not(.active) {
+  color: #7dd3b0;
+}
+
+.seg-btn.is-extreme-low.active {
+  background: #1f6f54;
+  border-color: #34d399;
+  color: #fff;
+}
+
+.seg-btn.is-extreme-high:not(.active) {
+  color: #f08a95;
+}
+
+.seg-btn.is-extreme-high.active {
+  background: #6e1420;
+  border-color: #ff4d63;
+  color: #fff;
+  box-shadow: 0 0 10px rgba(255, 77, 99, 0.35);
+}
+
 .lore-panel-header {
   display: flex;
   align-items: center;

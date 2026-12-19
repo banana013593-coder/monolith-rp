@@ -249,10 +249,22 @@
 
         <div class="control-group">
           <label>Bot Agency / Difficulty</label>
-          <div id="difficulty-selector" class="segmented-control">
-            <button type="button" class="seg-btn" data-difficulty="1">1 · Pliant</button>
-            <button type="button" class="seg-btn active" data-difficulty="2">2 · Balanced</button>
-            <button type="button" class="seg-btn" data-difficulty="3">3 · Strict</button>
+          <div id="difficulty-selector" class="segmented-control segmented-control-5">
+            <button type="button" class="seg-btn seg-btn-stack is-extreme-low" data-difficulty="0" title="Extreme Pliant (Deep Override)">
+              <span class="seg-num">0</span><span class="seg-lbl">Devoted</span>
+            </button>
+            <button type="button" class="seg-btn seg-btn-stack" data-difficulty="1" title="Pliant">
+              <span class="seg-num">1</span><span class="seg-lbl">Pliant</span>
+            </button>
+            <button type="button" class="seg-btn seg-btn-stack active" data-difficulty="2" title="Balanced">
+              <span class="seg-num">2</span><span class="seg-lbl">Balanced</span>
+            </button>
+            <button type="button" class="seg-btn seg-btn-stack" data-difficulty="3" title="Strict Autonomy">
+              <span class="seg-num">3</span><span class="seg-lbl">Strict</span>
+            </button>
+            <button type="button" class="seg-btn seg-btn-stack is-extreme-high" data-difficulty="4" title="Extreme Unfair Deadlock (Deep Override)">
+              <span class="seg-num">4</span><span class="seg-lbl">Deadlock</span>
+            </button>
           </div>
           <small id="difficulty-hint" class="hint">Balanced: responds naturally to your lead.</small>
         </div>

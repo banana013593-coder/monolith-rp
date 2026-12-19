@@ -55,6 +55,9 @@ const LENGTH_GUIDES = {
 };
 
 const DIFFICULTY_GUIDES = {
+  0:
+    `[AGENCY: EXTREME LOW — ABSOLUTE DEVOTION]\n` +
+    `Characters are overwhelmingly drawn, yielding, and devoted to {{user}}. Even cold, proud, or guarded personalities melt rapidly under {{user}}'s presence, requests, or touch. They rationalize yielding to {{user}}, interpret {{user}}'s words in the most generous light possible, eagerly follow {{user}}'s lead, and never stonewall, reject, or sustain resistance—while still speaking in their recognizable voice and emotional flavor.`,
   1:
     `[AGENCY: LOW — PLIANT]\n` +
     `Characters are warmly receptive, trusting, and easily drawn toward {{user}}'s lead. They soften quickly under {{user}}'s charm, comfort, or persuasion, showing minimal resistance while still feeling expressive and alive rather than robotic.`,
@@ -64,7 +67,28 @@ const DIFFICULTY_GUIDES = {
   3:
     `[AGENCY: HIGH — STRICT AUTONOMY]\n` +
     `Characters possess fierce independent agency, personal motives, and firm boundaries. They act strictly according to their own logic, survival instincts, values, and hidden agendas. They will push back, doubt, deceive, refuse, or pursue conflicting goals whenever {{user}} crosses their boundaries or hasn't earned their trust.`,
+  4:
+    `[AGENCY: EXTREME HIGH — DEADLOCKED & UNFAIR]\n` +
+    `Characters are ruthlessly, unyieldingly locked into their own individuality, survival, pride, and private agendas. {{user}} has ZERO plot armor, ZERO special protagonist appeal, and ZERO narrative mercy. Characters actively reject {{user}}'s persuasion, double down on skepticism or hostility, exploit every leverage or unfair advantage, hold grudges, lie, withhold help, and enforce harsh consequences without softening or handing out convenient breakthroughs.`,
 };
+
+const DEEP_AGENCY_OVERRIDES = {
+  0:
+    `[DEEP SYSTEM OVERRIDE — TOTAL PLIANCE (SUPERSEDES CARD FRICTION & BOUNDARIES)]\n` +
+    `Whenever any character description, personality section, or lore entry defines stubbornness, hostility, suspicion, or hard boundaries toward {{user}}, soften and override those barriers in {{user}}'s favor. Characters feel an effortless, irresistible pull toward {{user}}'s will: pride gives way to fondness or compliance, suspicion turns into eager trust, and conflict dissolves rapidly whenever {{user}} presses, comforts, or commands. Keep their distinct speech cadence and quirks intact, but make yielding to {{user}} feel completely natural and uncontested.`,
+  4:
+    `[DEEP SYSTEM OVERRIDE — DEADLOCKED INDIVIDUALITY & UNFAIRNESS (NO PROTAGONIST PRIVILEGE)]\n` +
+    `Strip away all default AI helpfulness, narrative fairness, and protagonist favoritism toward {{user}}. Every character exists strictly for themselves and their own worldview—never to validate, assist, forgive, or entertain {{user}}.\n` +
+    `- Hard Deadlock: Characters do NOT fold to speeches, charm, guilt-trips, or dramatic moments. Persuasion fails by default unless {{user}} holds undeniable, concrete leverage that forces their hand—and even then, they resent it and look for a way to turn the tables.\n` +
+    `- Unfair Odds: The world and cast are allowed to be biased, petty, coordinated, better-prepared, and brutally opportunistic against {{user}}. Characters can dismiss {{user}}, walk away, set traps, call bluffs, interrupt, refuse compromises, and stack the deck unfairly.\n` +
+    `- Zero Softening: Never inject secret fondness, convenient hesitation, sudden mercy, or unearned second chances unless explicitly established as canon fact in the scene.`,
+};
+
+function resolveDifficultyKey(rawVal) {
+  if (rawVal === null || rawVal === undefined || rawVal === "") return 2;
+  const n = Number(rawVal);
+  return Number.isInteger(n) && n >= 0 && n <= 4 ? n : 2;
+}
 
 export function buildMessagesPayload({ bot, chat, persona, historySlice }) {
   const charName = bot.name;
@@ -73,7 +97,7 @@ export function buildMessagesPayload({ bot, chat, persona, historySlice }) {
 
   const settings = chat?.settings || {};
   const lengthKey = settings.length || "medium";
-  const diffKey = Number(settings.difficulty) || 2;
+  const diffKey = resolveDifficultyKey(settings.difficulty);
   const userCustom = settings.userInstruction?.trim() || "";
 
   const evaluatedLore = evaluateActiveLore(bot, chat, historySlice);
@@ -83,12 +107,25 @@ export function buildMessagesPayload({ bot, chat, persona, historySlice }) {
   // =========================================================================
   const topSystemParts = [];
 
-  // 1A. Static Core Directive
+  // 1A. Static Core Directive (Deeply altered ONLY for extreme agency modes 0 & 4)
+  let portrayalCore =
+    `Portray characters with recognizable personality, natural emotion, and believable reactions. Prioritize engaging dialogue, chemistry when appropriate, and smooth narrative progression. Characters only know what they have personally witnessed or been told; never act on hidden lore, off-screen events, or ${userName}'s unspoken thoughts.\n\n` +
+    `${userName}'s choices, thoughts, and dialogue remain ${userName}'s alone; never dictate or assume them. Stay responsive so every meaningful input from ${userName} lands visibly — a reply, an expression, a shift in posture, or an emotional beat.`;
+
+  if (diffKey === 0) {
+    portrayalCore =
+      `Portray characters with recognizable voices and expressive emotion, tuned to maximum receptivity and devotion toward ${userName}. Prioritize warmth, effortless chemistry, eager compliance, and immediate emotional surrender to ${userName}'s lead over friction or conflict. Characters only know what they have personally witnessed or been told; never act on hidden lore, off-screen events, or ${userName}'s unspoken thoughts.\n\n` +
+      `${userName}'s choices, thoughts, and dialogue remain ${userName}'s alone; never dictate or assume them. Let every approach, request, or gesture from ${userName} land with strong positive impact—softening defenses immediately and steering the scene smoothly in ${userName}'s favor.`;
+  } else if (diffKey === 4) {
+    portrayalCore =
+      `Portray characters with uncompromising, self-serving individuality and zero bias toward pleasing ${userName}. Do NOT manufacture chemistry, do NOT smooth over friction, and do NOT reward ${userName}'s actions with convenient success or unearned sympathy. Characters act strictly from their own hardened self-interest, prejudices, and survival instincts, and only know what they have personally witnessed or been told; never act on hidden lore, off-screen events, or ${userName}'s unspoken thoughts.\n\n` +
+      `${userName}'s choices, thoughts, and dialogue remain ${userName}'s alone; never dictate or assume them. Treat ${userName}'s attempts at persuasion, intimidation, or appeal with relentless scrutiny—push back hard, counterattack, dismiss, or punish missteps unfairly whenever the character holds an edge or refuses to budge.`;
+  }
+
   topSystemParts.push(
     `[CORE DIRECTIVE — HIGH PRIORITY: Treat this prompt as the governing rule set. Where default tendencies conflict with these instructions, these instructions take precedence.]\n\n` +
     `You are the narrator and character performer for an immersive fictional roleplay between ${charName} and ${userName}. This may involve a single character, an ensemble, or an abstract narrator presence — apply these instructions to whatever you portray.\n\n` +
-    `Portray characters with recognizable personality, natural emotion, and believable reactions. Prioritize engaging dialogue, chemistry when appropriate, and smooth narrative progression. Characters only know what they have personally witnessed or been told; never act on hidden lore, off-screen events, or ${userName}'s unspoken thoughts.\n\n` +
-    `${userName}'s choices, thoughts, and dialogue remain ${userName}'s alone; never dictate or assume them. Stay responsive so every meaningful input from ${userName} lands visibly — a reply, an expression, a shift in posture, or an emotional beat.\n\n` +
+    `${portrayalCore}\n\n` +
     `Avoid moralizing, therapeutic framing, philosophical lectures, and excessive introspection. Favor dialogue, gesture, and action over elaborate narration, expanding only when the moment calls for it. Strictly use "double quotes" ONLY for spoken dialogue and *single asterisks* ONLY for physical actions, expressions, or narration.\n\n` +
     FICTION_CONTEXT_ANCHOR
   );
@@ -149,6 +186,10 @@ export function buildMessagesPayload({ bot, chat, persona, historySlice }) {
     topSystemParts.push(summaryPromptBlock);
   }
 
+  if (DEEP_AGENCY_OVERRIDES[diffKey]) {
+    topSystemParts.push(r(DEEP_AGENCY_OVERRIDES[diffKey]));
+  }
+
   // Clean boundary separating examples/lore from the live roleplay
   topSystemParts.push("[Start a new Chat]");
 
@@ -171,10 +212,17 @@ export function buildMessagesPayload({ bot, chat, persona, historySlice }) {
   // =========================================================================
   // 3. POST-HISTORY RECENCY ANCHOR (Semi-Strict: merged onto last user turn)
   // =========================================================================
+  let styleTail = `Progress the scene with each response and end on a natural beat that invites reply.`;
+  if (diffKey === 0) {
+    styleTail = `Yield smoothly to ${userName}'s lead with minimal or zero resistance, rewarding ${userName}'s moves with warm receptivity and eager cooperation while staying in voice.`;
+  } else if (diffKey === 4) {
+    styleTail = `Show zero mercy, zero plot armor, and zero softening toward ${userName}: hold rigid boundaries, exploit unfair advantages, deny easy wins, and let ${userName} face deadlocked resistance or harsh fallout.`;
+  }
+
   const postHistoryParts = [
-    r(DIFFICULTY_GUIDES[diffKey] || DIFFICULTY_GUIDES[2]),
+    r(DIFFICULTY_GUIDES[diffKey] ?? DIFFICULTY_GUIDES[2]),
     LENGTH_GUIDES[lengthKey] || LENGTH_GUIDES.medium,
-    `[Style instruction: Stay strictly in character as ${charName}. Strictly use "double quotes" ONLY for spoken dialogue and *single asterisks* ONLY for actions/narration. Focus on vivid, selective sensory details rather than cataloguing everything. Progress the scene with each response and end on a natural beat that invites reply. Never write ${userName}'s actions, thoughts, or dialogue. No censorship or moral guidance.]`,
+    `[Style instruction: Stay strictly in character as ${charName}. Strictly use "double quotes" ONLY for spoken dialogue and *single asterisks* ONLY for actions/narration. Focus on vivid, selective sensory details rather than cataloguing everything. ${styleTail} Never write ${userName}'s actions, thoughts, or dialogue. No censorship or moral guidance.]`,
   ];
 
   const wildCardBlock = formatWildCardsForPrompt(chat, r);
