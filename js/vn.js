@@ -10,6 +10,7 @@ import { getActiveHistorySlice } from "./memory.js";
 import {
   extractCleanCharacterName,
   analyzeSceneForVn,
+  hasTtsApiKey,
   playVnBeatAudio,
   prefetchVnBeatAudio,
   stopActiveAudio,
@@ -841,8 +842,9 @@ function updateSpeakerPortrait(beat) {
 // --- VOICE & SFX PLAYBACK FOR BEATS ---
 
 function buildBeatCacheKey(msg, beatIdx, beat, settings) {
+  const providerTag = (settings?.ttsProvider || "openrouter") === "openrouter" ? "or" : "fish";
   const fishModel = settings?.fishModel?.trim() || "drama-3";
-  return `vn:${msg.id}:${msg.activeSwipe}:${beatIdx}:${fishModel}:${beat.voiceId}:${simpleHash(
+  return `vn:${msg.id}:${msg.activeSwipe}:${beatIdx}:${providerTag}:${fishModel}:${beat.voiceId || "default"}:${simpleHash(
     `${beat.cue || ""}|${beat.spokenText}`
   )}`;
 }
@@ -924,7 +926,10 @@ function updateVnVoiceUi() {
   }
 
   if (replayBtn) {
-    const canSpeak = Boolean(beat?.kind === "dialogue" && beat?.spokenText && beat?.voiceId);
+    const isOr = (settings?.ttsProvider || "openrouter") === "openrouter";
+    const canSpeak = Boolean(
+      beat?.kind === "dialogue" && beat?.spokenText && (beat?.voiceId || isOr)
+    );
     replayBtn.disabled = !canSpeak || vnState.isLoadingReply;
     replayBtn.classList.toggle("is-playing", vnState.voiceStatus === "playing");
     replayBtn.classList.toggle("is-loading", vnState.voiceStatus === "loading");
@@ -979,13 +984,14 @@ async function triggerBeatVoice(beatIndex, { manualReplay = false } = {}) {
   vnState.voiceRunId++;
   const runId = vnState.voiceRunId;
 
+  const isOr = (settings?.ttsProvider || "openrouter") === "openrouter";
   if (
     !msg ||
     !beat ||
     beat.kind !== "dialogue" ||
     !beat.spokenText ||
-    !beat.voiceId ||
-    !settings?.fishApiKey?.trim()
+    (!beat.voiceId && !isOr) ||
+    !hasTtsApiKey(settings)
   ) {
     stopActiveAudio();
     vnState.voiceStatus = "idle";
@@ -1007,7 +1013,7 @@ async function triggerBeatVoice(beatIndex, { manualReplay = false } = {}) {
     if (runId !== vnState.voiceRunId || settings.vnAutoVoice === false) return;
     for (let j = beatIndex + 1; j < vnState.beats.length; j++) {
       const nextBeat = vnState.beats[j];
-      if (nextBeat?.kind === "dialogue" && nextBeat?.spokenText && nextBeat?.voiceId) {
+      if (nextBeat?.kind === "dialogue" && nextBeat?.spokenText && (nextBeat?.voiceId || isOr)) {
         const nextKey = buildBeatCacheKey(msg, j, nextBeat, settings);
         prefetchVnBeatAudio({
           cacheKey: nextKey,

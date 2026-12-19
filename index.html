@@ -513,25 +513,36 @@
         <hr class="divider" />
 
         <div class="control-group">
-          <label for="setting-fish-api-key">Fish Audio API Key (Optional · Voice Acting)</label>
-          <input type="password" id="setting-fish-api-key" placeholder="Fish Audio API Key" autocomplete="off" />
-          <small class="hint">Stored locally in IndexedDB and excluded from GitHub Gist sync.</small>
+          <label for="setting-tts-provider">Voice Acting Provider (Fish Audio)</label>
+          <select id="setting-tts-provider">
+            <option value="openrouter">OpenRouter (/api/v1/audio/speech · Uses OpenRouter Key)</option>
+            <option value="fish">Fish Audio Direct / Cloudflare Proxy</option>
+          </select>
+          <small class="hint">OpenRouter works directly in the browser with your existing OpenRouter key—no proxy needed.</small>
         </div>
 
         <div class="control-group">
           <label for="setting-fish-model">Fish Audio TTS Model</label>
           <select id="setting-fish-model">
-            <option value="drama-3">drama-3 (Directed Acting · Best Emotion)</option>
-            <option value="s3-pro">s3-pro (Fast &amp; Cost-Effective)</option>
-            <option value="s3-pro-free">s3-pro-free (Free Tier for Testing)</option>
-            <option value="s2.1-pro">s2.1-pro (Legacy Multi-Speaker)</option>
+            <option value="drama-3">Drama 3 ($10/M · Directed Acting · Best Emotion)</option>
+            <option value="s3-pro">S3 Pro ($15/M · Low Latency)</option>
+            <option value="s3-pro-free">S3 Pro Free (Free Tier for Testing)</option>
+            <option value="s2.1-pro">S2.1 Pro ($15/M · Legacy Multi-Speaker)</option>
           </select>
         </div>
 
-        <div class="control-group">
-          <label for="setting-fish-proxy-url">Fish Audio CORS Proxy URL (Optional)</label>
-          <input type="text" id="setting-fish-proxy-url" placeholder="https://your-worker.your-name.workers.dev" />
-          <small class="hint">Leave blank to test direct calls first. Paste your Cloudflare Worker URL if blocked by browser CORS.</small>
+        <div id="fish-direct-fields">
+          <div class="control-group">
+            <label for="setting-fish-api-key">Fish Audio API Key (Direct Provider Only)</label>
+            <input type="password" id="setting-fish-api-key" placeholder="Fish Audio API Key" autocomplete="off" />
+            <small class="hint">Stored locally in IndexedDB and excluded from GitHub Gist sync.</small>
+          </div>
+
+          <div class="control-group">
+            <label for="setting-fish-proxy-url">Fish Audio CORS Proxy URL (Direct Provider Only)</label>
+            <input type="text" id="setting-fish-proxy-url" placeholder="https://your-worker.your-name.workers.dev" />
+            <small class="hint">Paste your Cloudflare Worker URL if using Fish Audio direct.</small>
+          </div>
         </div>
 
         <div class="control-group">

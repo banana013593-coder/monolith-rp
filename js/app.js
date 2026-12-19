@@ -1134,6 +1134,9 @@ function openSettingsModal() {
   $("setting-allow-fallbacks").checked = state.settings.allowFallbacks !== false;
   $("setting-gist-token").value = state.settings.gistToken || "";
   $("setting-gist-id").value = state.settings.gistId || "";
+  const ttsProv = state.settings.ttsProvider || "openrouter";
+  $("setting-tts-provider").value = ttsProv;
+  $("fish-direct-fields").classList.toggle("hidden", ttsProv === "openrouter");
   $("setting-fish-api-key").value = state.settings.fishApiKey || "";
   $("setting-fish-model").value = state.settings.fishModel || "drama-3";
   $("setting-fish-proxy-url").value = state.settings.fishProxyUrl || "";
@@ -1350,6 +1353,7 @@ function bindEvents() {
       allowFallbacks: $("setting-allow-fallbacks").checked,
       gistToken: $("setting-gist-token").value.trim(),
       gistId: $("setting-gist-id").value.trim(),
+      ttsProvider: $("setting-tts-provider").value,
       fishApiKey: $("setting-fish-api-key").value.trim(),
       fishModel: $("setting-fish-model").value,
       fishProxyUrl: $("setting-fish-proxy-url").value.trim(),
@@ -1362,6 +1366,10 @@ function bindEvents() {
     renderRightSidebarControls();
     showToast("Settings saved");
   };
+
+  $("setting-tts-provider").addEventListener("change", (e) => {
+    $("fish-direct-fields").classList.toggle("hidden", e.target.value === "openrouter");
+  });
 
   $("setting-sfx-volume").addEventListener("input", (e) => {
     $("setting-sfx-volume-val").textContent = `${e.target.value}%`;

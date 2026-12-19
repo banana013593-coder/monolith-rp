@@ -5,7 +5,31 @@ import { getActiveHistorySlice } from "./memory.js";
 import { SFX_PALETTE_KEYS, sanitizeSfxCue } from "./sfx.js";
 
 const DEFAULT_FISH_ENDPOINT = "https://api.fish.audio/v1/tts";
+const OPENROUTER_TTS_ENDPOINT = "https://openrouter.ai/api/v1/audio/speech";
 const MAX_CACHED_CLIPS = 25;
+
+const OPENROUTER_FISH_MODELS = {
+  "drama-3": "fish-audio/drama-3",
+  "s3-pro": "fish-audio/s3-pro",
+  "s3-pro-free": "fish-audio/s3-pro:free",
+  "s2.1-pro": "fish-audio/s2.1-pro",
+};
+
+function isOpenRouterTts(settings) {
+  return (settings?.ttsProvider || "openrouter") === "openrouter";
+}
+
+function resolveOpenRouterTtsModel(fishModel) {
+  const clean = String(fishModel || "drama-3").trim();
+  if (clean.includes("/")) return clean;
+  return OPENROUTER_FISH_MODELS[clean] || `fish-audio/${clean}`;
+}
+
+export function hasTtsApiKey(settings) {
+  return isOpenRouterTts(settings)
+    ? Boolean(settings?.apiKey?.trim())
+    : Boolean(settings?.fishApiKey?.trim());
+}
 
 const $ = (id) => document.getElementById(id);
 
@@ -345,13 +369,65 @@ function buildSingleTurnFishPayload(turn) {
 }
 
 async function requestFishAudioResponse({ settings, payload, signal }) {
+  const fishModel = settings?.fishModel?.trim() || "drama-3";
+
+  if (isOpenRouterTts(settings)) {
+    const apiKey = settings?.apiKey?.trim();
+    if (!apiKey) {
+      throw new Error("Missing OpenRouter API Key. Add it in API & Backup Settings.");
+    }
+
+    const orBody = {
+      model: resolveOpenRouterTtsModel(fishModel),
+      input: payload.text,
+      response_format: "mp3",
+    };
+    if (payload.reference_id?.trim()) {
+      orBody.voice = payload.reference_id.trim();
+    }
+
+    let res;
+    try {
+      res = await fetch(OPENROUTER_TTS_ENDPOINT, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+          "HTTP-Referer": window.location.origin,
+          "X-Title": "Monolith RP",
+        },
+        body: JSON.stringify(orBody),
+        signal,
+      });
+    } catch (err) {
+      if (err.name === "AbortError") throw err;
+      throw new Error(`OpenRouter TTS connection failed: ${err.message}`);
+    }
+
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try {
+        const errJson = await res.json();
+        detail = errJson.error?.message || errJson.message || errJson.detail || detail;
+      } catch (_) {
+        try {
+          const txt = await res.text();
+          if (txt) detail = txt.slice(0, 140);
+        } catch (_) {}
+      }
+      throw new Error(`OpenRouter TTS Error: ${detail}`);
+    }
+
+    return res;
+  }
+
+  // Direct Fish Audio / Cloudflare Worker Proxy path
   const apiKey = settings?.fishApiKey?.trim();
   if (!apiKey) {
     throw new Error("Missing Fish Audio API Key. Add it in API & Backup Settings.");
   }
 
   const endpoint = settings?.fishProxyUrl?.trim() || DEFAULT_FISH_ENDPOINT;
-  const fishModel = settings?.fishModel?.trim() || "drama-3";
 
   let res;
   try {
@@ -369,7 +445,7 @@ async function requestFishAudioResponse({ settings, payload, signal }) {
     if (err.name === "AbortError") throw err;
     if (!settings?.fishProxyUrl?.trim()) {
       throw new Error(
-        "Fish Audio blocked direct browser CORS. Deploy the Cloudflare Worker relay and paste its URL in API Settings."
+        "Fish Audio blocked direct browser CORS. Deploy the Cloudflare Worker relay or switch TTS Provider to OpenRouter."
       );
     }
     throw new Error(`Fish Audio connection failed: ${err.message}`);
@@ -379,7 +455,7 @@ async function requestFishAudioResponse({ settings, payload, signal }) {
     let detail = `HTTP ${res.status}`;
     try {
       const errJson = await res.json();
-      detail = errJson.message || errJson.detail || errJson.error || detail;
+      detail = errJson.error?.message || errJson.message || errJson.detail || errJson.error || detail;
     } catch (_) {
       try {
         const txt = await res.text();
@@ -805,13 +881,17 @@ export async function toggleMessageVoice(msg) {
   const settings = ctx.getSettings();
   if (!bot || !settings) return;
 
-  if (!settings.fishApiKey?.trim()) {
-    ctx.showToast("Add your Fish Audio API Key in API & Backup Settings first");
+  if (!hasTtsApiKey(settings)) {
+    ctx.showToast(
+      isOpenRouterTts(settings)
+        ? "Add your OpenRouter API Key in API & Backup Settings first"
+        : "Add your Fish Audio API Key in API & Backup Settings first"
+    );
     return;
   }
 
   const roster = getVoicedRoster(bot);
-  if (roster.length === 0) {
+  if (roster.length === 0 && !isOpenRouterTts(settings)) {
     ctx.showToast("Assign at least one Voice ID in Voices (header button) first");
     openVoicesModal();
     return;
@@ -826,11 +906,12 @@ export async function toggleMessageVoice(msg) {
     return;
   }
 
-  const fallbackVoiceId = bot.voiceId?.trim() || roster[0].voiceId;
+  const fallbackVoiceId = bot.voiceId?.trim() || roster[0]?.voiceId || "";
+  const providerTag = isOpenRouterTts(settings) ? "or" : "fish";
   const fishModel = settings.fishModel?.trim() || "drama-3";
   const useDirector = settings.ttsUseDirector !== false;
   const rosterSig = roster.map((r) => `${r.name}=${r.voiceId}`).join("|");
-  const cacheKey = `${activeKey}:${fishModel}:${useDirector ? "dir" : "re"}:${simpleHash(
+  const cacheKey = `${activeKey}:${providerTag}:${fishModel}:${useDirector ? "dir" : "re"}:${simpleHash(
     `${resolved}||${rosterSig}`
   )}`;
 
@@ -929,18 +1010,23 @@ async function testSingleVoice(ownerKey, voiceId, charName) {
 
   stopActiveAudio();
 
-  if (!settings?.fishApiKey?.trim()) {
-    ctx?.showToast("Add your Fish Audio API Key in API & Backup Settings first");
+  if (!hasTtsApiKey(settings)) {
+    ctx?.showToast(
+      isOpenRouterTts(settings)
+        ? "Add your OpenRouter API Key in API & Backup Settings first"
+        : "Add your Fish Audio API Key in API & Backup Settings first"
+    );
     return;
   }
-  if (!cleanId) {
+  if (!cleanId && !isOpenRouterTts(settings)) {
     ctx?.showToast("Paste a Fish Audio Voice ID first");
     return;
   }
 
   const audio = new Audio();
+  const providerTag = isOpenRouterTts(settings) ? "or" : "fish";
   const fishModel = settings.fishModel?.trim() || "drama-3";
-  const cacheKey = `test:${fishModel}:${cleanId}`;
+  const cacheKey = `test:${providerTag}:${fishModel}:${cleanId || "default"}`;
   const cachedUrls = getCacheEntry(cacheKey);
   if (cachedUrls) {
     await playCachedEntry(cachedUrls, testKey, audio);
@@ -1105,7 +1191,8 @@ export async function analyzeSceneForVn({
 
 export async function prefetchVnBeatAudio({ cacheKey, voiceId, cue, text, settings }) {
   const cleanText = cleanSpokenText(text);
-  if (!cleanText || !voiceId || !settings?.fishApiKey?.trim()) return null;
+  if (!cleanText || !hasTtsApiKey(settings)) return null;
+  if (!voiceId && !isOpenRouterTts(settings)) return null;
 
   const cached = getCacheEntry(cacheKey);
   if (cached?.[0]) return cached[0];
@@ -1139,7 +1226,8 @@ export async function playVnBeatAudio({
   onStatusChange,
 }) {
   const cleanText = cleanSpokenText(text);
-  if (!cleanText || !voiceId || !settings?.fishApiKey?.trim()) return false;
+  if (!cleanText || !hasTtsApiKey(settings)) return false;
+  if (!voiceId && !isOpenRouterTts(settings)) return false;
 
   stopActiveAudio();
 

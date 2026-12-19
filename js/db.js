@@ -8,6 +8,7 @@ const DEFAULT_SETTINGS = {
   summaryModel: "deepseek/deepseek-chat-v3-0324",
   activePersonaId: null,
   allowFallbacks: true,
+  ttsProvider: "openrouter",
   fishApiKey: "",
   fishModel: "drama-3",
   fishProxyUrl: "",
