@@ -70,7 +70,6 @@
           </div>
         </div>
         <div class="header-right">
-          <button id="btn-toggle-vn" class="icon-btn vn-toggle-btn hidden" title="Toggle P5R Visual Novel Mode">VN</button>
           <button id="btn-open-gallery" class="icon-btn gallery-header-btn hidden" title="Character Reference Images">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
@@ -79,25 +78,10 @@
             </svg>
             <span id="gallery-badge" class="gallery-badge hidden">0</span>
           </button>
-          <button id="btn-open-voices" class="icon-btn hidden" title="Character Voices (Fish Audio)">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
-              <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
-            </svg>
-          </button>
           <button id="btn-edit-active-bot" class="icon-btn hidden" title="Edit Bot">✎</button>
           <button id="btn-toggle-right" class="icon-btn" title="Chat Settings">⚙</button>
         </div>
       </header>
-
-      <!-- ACTIVE WILD CARDS BAR (TOP OF PANEL) -->
-      <div id="wildcard-active-bar" class="wc-active-bar hidden">
-        <button type="button" id="btn-wc-open-deck" class="wc-deck-btn" title="Inspect active Wild Cards">
-          🃏 <span id="wildcard-deck-count">0</span>
-        </button>
-        <div id="wildcard-active-list" class="wc-active-list"></div>
-      </div>
 
       <section id="chat-feed" class="chat-feed">
         <div class="empty-state">
@@ -128,81 +112,6 @@
           <button id="btn-stop" class="btn btn-danger send-btn hidden" title="Stop">Stop</button>
         </div>
       </footer>
-
-      <!-- P5R VISUAL NOVEL STAGE MODE -->
-      <section id="vn-workspace" class="vn-workspace hidden">
-        <!-- Upper/Middle Stage: Manual Background + Up to 5 Transparent Full-Body Sprites -->
-        <div class="vn-stage">
-          <div id="vn-bg-a" class="vn-bg-layer is-visible"></div>
-          <div id="vn-bg-b" class="vn-bg-layer"></div>
-          <div class="vn-stage-vignette"></div>
-
-          <div class="vn-stage-topbar">
-            <span id="vn-bg-status" class="vn-bg-status">No Background</span>
-            <div class="vn-stage-actions">
-              <button type="button" id="btn-vn-bg" class="vn-stage-pill-btn" title="Change P5R Stage Background">🖼 Background</button>
-              <button type="button" id="btn-vn-sprites" class="vn-stage-pill-btn" title="Manage Character Face & Full-Body Sprites">🎭 Sprites</button>
-            </div>
-          </div>
-
-          <div id="vn-stage-characters" class="vn-stage-characters"></div>
-        </div>
-
-        <!-- Lower Deck: P5R Portrait (Left Space) + Dialogue Box + User Input + VN Options Bar -->
-        <div class="vn-lower-deck">
-          <div id="vn-portrait-frame" class="vn-portrait-frame is-hidden">
-            <img id="vn-portrait-img" src="" alt="" />
-          </div>
-
-          <div id="vn-dialogue-box" class="vn-dialogue-box" role="button" tabindex="0" title="Click to advance dialogue">
-            <div class="vn-dialogue-main">
-              <div id="vn-speaker-name" class="vn-speaker-name is-hidden"></div>
-              <div id="vn-dialogue-text" class="vn-dialogue-text"></div>
-              <span id="vn-advance-indicator" class="vn-advance-indicator hidden">▼</span>
-            </div>
-          </div>
-
-          <!-- User Input Box -->
-          <div class="vn-composer-row">
-            <textarea
-              id="vn-chat-input"
-              rows="1"
-              placeholder="Write your reply... (*actions* and &quot;dialogue&quot;)"
-            ></textarea>
-            <button type="button" id="btn-vn-send" class="btn btn-primary vn-send-btn">Send</button>
-            <button type="button" id="btn-vn-stop" class="btn btn-danger vn-send-btn hidden">Stop</button>
-          </div>
-
-          <!-- VN Options & Controls Bar -->
-          <div class="vn-options-bar">
-            <div class="vn-options-group">
-              <button type="button" id="btn-vn-autovoice" class="vn-opt-btn active" title="Toggle Auto-Voice in VN Mode">🔊 Voice: ON</button>
-              <button type="button" id="btn-vn-replay-voice" class="vn-opt-btn" title="Replay / Stop current beat voice">▶</button>
-              <button type="button" id="btn-vn-sfx" class="vn-opt-btn active" title="Toggle Freesound SFX on action beats">🎵 SFX: ON</button>
-              <span id="vn-sfx-pill-wrap" class="vn-sfx-pill-wrap hidden">
-                <button type="button" id="btn-vn-sfx-pill" class="vn-sfx-pill" title="Current beat SFX"></button>
-                <button type="button" id="btn-vn-sfx-reroll" class="vn-sfx-reroll-btn" title="Swap to next Freesound clip & save">↻</button>
-              </span>
-              <button type="button" id="btn-vn-full-log" class="vn-opt-btn" title="Reveal full message & chat log">📜 Full Text</button>
-              <button type="button" id="btn-vn-speed" class="vn-opt-btn" title="Cycle text reveal speed">⚡ Normal</button>
-            </div>
-
-            <div class="vn-options-group">
-              <span id="vn-swipe-nav" class="swipe-nav hidden">
-                <button type="button" id="btn-vn-swipe-prev">◀</button>
-                <span id="vn-swipe-counter">1/1</span>
-                <button type="button" id="btn-vn-swipe-next">▶</button>
-              </span>
-              <button type="button" id="btn-vn-swipe" class="vn-opt-btn hidden" title="Generate alternate swipe">↻ Swipe</button>
-              <span class="vn-beat-nav">
-                <button type="button" id="btn-vn-prev-beat" class="vn-opt-btn" title="Previous beat">◀</button>
-                <span id="vn-beat-counter" class="vn-beat-counter">0 / 0</span>
-                <button type="button" id="btn-vn-next-beat" class="vn-opt-btn" title="Next beat">▶</button>
-              </span>
-            </div>
-          </div>
-        </div>
-      </section>
     </main>
 
     <!-- RIGHT SIDEBAR: Chat Controls (Expanded in Phase 2) -->
@@ -300,24 +209,6 @@
             <small id="memory-status-summary" class="hint" style="margin-top:0;">0 / 40 active · 0 blocks</small>
           </div>
           <button type="button" id="btn-open-memory" class="btn btn-secondary btn-sm">Blocks</button>
-        </div>
-
-        <hr class="divider" />
-
-        <div class="control-group">
-          <div class="lore-panel-header" style="margin-bottom:6px;">
-            <div class="lore-panel-title">Wild Card (Igor)</div>
-            <button type="button" id="btn-wildcard-deal-now" class="btn btn-secondary btn-sm">🃏 Deal Now</button>
-          </div>
-          <label class="checkbox-row" style="margin-top:0; margin-bottom:8px;">
-            <input type="checkbox" id="wildcard-enabled-toggle" checked />
-            <span>Enable Special Events</span>
-          </label>
-          <div class="sfx-volume-row">
-            <input type="range" id="wildcard-interval-slider" min="2" max="5" step="1" value="3" />
-            <span id="wildcard-interval-val" class="sfx-volume-val" style="min-width:82px;">Every 3 turns</span>
-          </div>
-          <small id="wildcard-turn-status" class="hint">Next Special Event in 3 turns · 0 active</small>
         </div>
       </div>
     </aside>
@@ -452,12 +343,6 @@
         </div>
 
         <div class="control-group">
-          <label for="setting-wildcard-model">Wild Card (Igor) Model Slug (Optional)</label>
-          <input type="text" id="setting-wildcard-model" placeholder="e.g., google/gemini-2.5-flash-lite (blank = Summarizer/Chat)" />
-          <small class="hint">Generates the 3 Special Event fate cards from recent chat context.</small>
-        </div>
-
-        <div class="control-group">
           <label class="checkbox-row" style="margin-top:0;">
             <input type="checkbox" id="setting-allow-fallbacks" checked />
             <span>Allow OpenRouter Provider Fallbacks (DeepInfra priority)</span>
@@ -508,68 +393,6 @@
             </label>
           </div>
           <small class="hint">Reference images are kept out of GitHub Gist so cloud sync stays fast. Use this pack to copy images between laptop &amp; phone.</small>
-        </div>
-
-        <hr class="divider" />
-
-        <div class="control-group">
-          <label for="setting-tts-provider">Voice Acting Provider (Fish Audio)</label>
-          <select id="setting-tts-provider">
-            <option value="openrouter">OpenRouter (/api/v1/audio/speech · Uses OpenRouter Key)</option>
-            <option value="fish">Fish Audio Direct / Cloudflare Proxy</option>
-          </select>
-          <small class="hint">OpenRouter works directly in the browser with your existing OpenRouter key—no proxy needed.</small>
-        </div>
-
-        <div class="control-group">
-          <label for="setting-fish-model">Fish Audio TTS Model</label>
-          <select id="setting-fish-model">
-            <option value="drama-3">Drama 3 ($10/M · Directed Acting · Best Emotion)</option>
-            <option value="s3-pro">S3 Pro ($15/M · Low Latency)</option>
-            <option value="s3-pro-free">S3 Pro Free (Free Tier for Testing)</option>
-            <option value="s2.1-pro">S2.1 Pro ($15/M · Legacy Multi-Speaker)</option>
-          </select>
-        </div>
-
-        <div id="fish-direct-fields">
-          <div class="control-group">
-            <label for="setting-fish-api-key">Fish Audio API Key (Direct Provider Only)</label>
-            <input type="password" id="setting-fish-api-key" placeholder="Fish Audio API Key" autocomplete="off" />
-            <small class="hint">Stored locally in IndexedDB and excluded from GitHub Gist sync.</small>
-          </div>
-
-          <div class="control-group">
-            <label for="setting-fish-proxy-url">Fish Audio CORS Proxy URL (Direct Provider Only)</label>
-            <input type="text" id="setting-fish-proxy-url" placeholder="https://your-worker.your-name.workers.dev" />
-            <small class="hint">Paste your Cloudflare Worker URL if using Fish Audio direct.</small>
-          </div>
-        </div>
-
-        <div class="control-group">
-          <label for="setting-tts-director-model">Dialogue Director Model Slug (Optional)</label>
-          <input type="text" id="setting-tts-director-model" placeholder="e.g., google/gemini-2.5-flash-lite (blank = Summarizer/Chat)" />
-          <label class="checkbox-row">
-            <input type="checkbox" id="setting-tts-use-director" checked />
-            <span>Use AI Dialogue Director (multi-speaker &amp; grounded emotion cues)</span>
-          </label>
-          <small class="hint">Uncheck for zero-LLM regex dialogue extraction on solo bots.</small>
-        </div>
-
-        <hr class="divider" />
-
-        <div class="control-group">
-          <label for="setting-freesound-api-key">Freesound API Key (Optional · VN Mode SFX)</label>
-          <input type="password" id="setting-freesound-api-key" placeholder="Freesound Client secret / API key" autocomplete="off" />
-          <small class="hint">Stored locally in IndexedDB and excluded from GitHub Gist sync. Plays 0.5–5s action SFX in P5R VN Mode.</small>
-        </div>
-
-        <div class="control-group">
-          <label for="setting-sfx-volume">VN SFX Volume</label>
-          <div class="sfx-volume-row">
-            <input type="range" id="setting-sfx-volume" min="0" max="100" step="5" value="60" />
-            <span id="setting-sfx-volume-val" class="sfx-volume-val">60%</span>
-            <button type="button" id="btn-test-sfx" class="btn btn-secondary btn-sm">▶ Test</button>
-          </div>
         </div>
       </div>
       <div class="modal-footer">
@@ -747,141 +570,6 @@
       <div id="lightbox-caption" class="lightbox-caption"></div>
     </div>
     <button type="button" id="lightbox-next" class="icon-btn lightbox-nav lightbox-next" title="Next">▶</button>
-  </div>
-
-  <!-- MODAL: CHARACTER VOICES (FISH AUDIO) -->
-  <div id="modal-voices" class="modal hidden">
-    <div class="modal-card modal-lg">
-      <div class="modal-header">
-        <div>
-          <h3 id="modal-voices-title">Character Voices</h3>
-          <small class="hint" style="margin-top:2px;">Paste a Fish Audio Voice ID per character. Voice IDs sync with your bots via GitHub Gist.</small>
-        </div>
-        <button class="icon-btn modal-close" data-close="modal-voices">✕</button>
-      </div>
-
-      <div class="modal-body">
-        <div class="gallery-controls-bar">
-          <label class="checkbox-row" style="margin-top:0; font-size:12px;">
-            <input type="checkbox" id="voices-show-all-lore" />
-            <span>Show all lore entries (non-character entities)</span>
-          </label>
-        </div>
-
-        <div id="voices-cast-list" class="voices-cast-list"></div>
-      </div>
-
-      <div class="modal-footer">
-        <button class="btn btn-ghost modal-close" data-close="modal-voices">Cancel</button>
-        <div class="spacer"></div>
-        <button type="button" id="btn-save-voices" class="btn btn-primary">Save Voices</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- MODAL: P5R MANUAL BACKGROUNDS -->
-  <div id="modal-vn-bg" class="modal hidden">
-    <div class="modal-card modal-lg">
-      <div class="modal-header">
-        <div>
-          <h3>Stage Backgrounds (P5R Mode)</h3>
-          <small class="hint" style="margin-top:2px;">Manually choose or upload backgrounds. Stored locally in IndexedDB.</small>
-        </div>
-        <button class="icon-btn modal-close" data-close="modal-vn-bg">✕</button>
-      </div>
-      <div class="modal-body">
-        <div class="lore-toolbar">
-          <small class="hint" style="margin-top:0;">Click any background to crossfade immediately.</small>
-          <button type="button" id="btn-vn-upload-bg" class="btn btn-primary btn-sm">+ Upload Background</button>
-          <input type="file" id="vn-bg-file-input" accept="image/*" multiple hidden />
-        </div>
-        <div id="vn-bg-grid" class="vn-bg-grid"></div>
-      </div>
-    </div>
-  </div>
-
-  <!-- MODAL: P5R CHARACTER SPRITES (FACE 1, FACE 2, FULL BODY) -->
-  <div id="modal-vn-sprites" class="modal hidden">
-    <div class="modal-card modal-lg">
-      <div class="modal-header">
-        <div>
-          <h3>P5R Character Sprites</h3>
-          <small class="hint" style="margin-top:2px;">Face 1 &amp; 2 roll 50/50 per speaker turn. Full Body should be a transparent PNG/WebP.</small>
-        </div>
-        <button class="icon-btn modal-close" data-close="modal-vn-sprites">✕</button>
-      </div>
-      <div class="modal-body">
-        <div class="gallery-controls-bar">
-          <label class="checkbox-row" style="margin-top:0; font-size:12px;">
-            <input type="checkbox" id="vn-sprites-show-all" />
-            <span>Show all lore entries</span>
-          </label>
-        </div>
-        <input type="file" id="vn-sprite-file-input" accept="image/*" hidden />
-        <div id="vn-sprites-list" class="vn-sprites-list"></div>
-      </div>
-    </div>
-  </div>
-
-  <!-- MODAL: FULL DIALOGUE & CHAT LOG -->
-  <div id="modal-vn-log" class="modal hidden">
-    <div class="modal-card modal-lg">
-      <div class="modal-header">
-        <h3>Full Dialogue &amp; Log</h3>
-        <button class="icon-btn modal-close" data-close="modal-vn-log">✕</button>
-      </div>
-      <div class="modal-body">
-        <div id="vn-log-tabs" class="lore-filter-tabs" style="margin-bottom:12px;">
-          <button type="button" class="filter-chip active" data-log-tab="current">Current Message</button>
-          <button type="button" class="filter-chip" data-log-tab="history">Recent Chat Log</button>
-        </div>
-        <div id="vn-log-body" class="vn-log-body"></div>
-      </div>
-    </div>
-  </div>
-
-  <!-- WILD CARD (IGOR): SPECIAL EVENT & 3-CARD BLIND DEAL OVERLAY -->
-  <div id="wildcard-overlay" class="wc-overlay hidden">
-    <!-- Phase 1: Dramatic Sliding Title Banner -->
-    <div id="wc-event-banner" class="wc-event-banner">
-      <div class="wc-banner-stripe">
-        <div class="wc-banner-kicker">IGOR WATCHES FROM BEYOND THE VEIL</div>
-        <div class="wc-banner-title">SPECIAL EVENT</div>
-        <div class="wc-banner-sub">Shuffling three blind threads of fate...</div>
-      </div>
-    </div>
-
-    <!-- Phase 2: 3 Face-Down Cards & Flip Reveal -->
-    <div id="wc-deal-stage" class="wc-deal-stage hidden">
-      <div class="wc-stage-header">
-        <div class="wc-stage-kicker">SPECIAL EVENT · WILD CARD</div>
-        <h2 class="wc-stage-title">Igor's Deal</h2>
-        <p id="wc-stage-subtitle" class="wc-stage-subtitle">Choose one card blindly.</p>
-      </div>
-
-      <div id="wc-cards-grid" class="wc-cards-grid"></div>
-
-      <div class="wc-stage-actions">
-        <button type="button" id="btn-wc-accept" class="btn btn-primary hidden">Accept Fate</button>
-        <button type="button" id="btn-wc-skip" class="btn btn-ghost btn-sm">Decline Deal</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- MODAL: ACTIVE WILD CARDS INSPECTOR -->
-  <div id="modal-wildcard-deck" class="modal hidden">
-    <div class="modal-card">
-      <div class="modal-header">
-        <div>
-          <h3>Active Wild Cards</h3>
-          <small class="hint" style="margin-top:2px;">Injected into the story automatically. After its turns finish, each card has a 50% chance to fade per turn.</small>
-        </div>
-        <button class="icon-btn modal-close" data-close="modal-wildcard-deck">✕</button>
-      </div>
-      <div class="modal-body">
-        <div id="wildcard-deck-list" class="wc-deck-list"></div>
-      </div>
-    </div>
   </div>
 
   <!-- TOAST NOTIFICATION -->

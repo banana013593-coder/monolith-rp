@@ -16,7 +16,6 @@ import {
   pushToGist, 
   pullFromGist,
   deleteGallery,
-  deleteVnAsset,
   exportGalleryPack,
   importGalleryPack,
 } from "./db.js";
@@ -31,31 +30,6 @@ import {
 
 import { parseBotJson } from "./importer.js";
 import { initGallery, openGalleryModal, refreshGalleryBadge } from "./gallery.js";
-import {
-  initTts,
-  openVoicesModal,
-  toggleMessageVoice,
-  stopActiveAudio,
-  refreshTtsButtons,
-} from "./tts.js";
-
-import {
-  initVn,
-  toggleVnMode,
-  isVnModeActive,
-  syncVnFromApp,
-  notifyVnStreamStart,
-  notifyVnStreamEnd,
-} from "./vn.js";
-
-import { stopActiveSfx, testFreesoundKey } from "./sfx.js";
-import {
-  initWildCard,
-  ensureWildCardState,
-  renderWildCardBar,
-  handleWildCardTurnComplete,
-  triggerWildCardEvent,
-} from "./wildcard.js";
 
 import {
   SUMMARY_TRIGGER_COUNT,
@@ -384,8 +358,6 @@ function renderChatList() {
     actions.appendChild(delBtn);
     card.append(info, actions);
     card.addEventListener("click", async () => {
-      stopActiveAudio();
-      stopActiveSfx();
       const healed = reconcileMemoryAfterTruncate(chat, { onlyImpossible: true });
       if (healed.changed) {
         await saveChat(chat);
@@ -468,18 +440,13 @@ function renderHeaderAndRightBar() {
     $("active-bot-name").textContent = bot.name;
     $("active-chat-meta").textContent = chat ? chat.title : "No active chat";
     $("btn-edit-active-bot").classList.remove("hidden");
-    $("btn-toggle-vn").classList.remove("hidden");
     $("btn-open-gallery").classList.remove("hidden");
-    $("btn-open-voices").classList.remove("hidden");
   } else {
     renderAvatarEl($("active-bot-avatar"), "", "?");
     $("active-bot-name").textContent = "No Bot Selected";
     $("active-chat-meta").textContent = "Create or select a bot to begin";
-    $("btn-toggle-vn").classList.add("hidden");
     $("btn-edit-active-bot").classList.add("hidden");
     $("btn-open-gallery").classList.add("hidden");
-    $("btn-open-voices").classList.add("hidden");
-    if (isVnModeActive()) toggleVnMode(false);
   }
 
   $("active-persona-badge").textContent = persona ? persona.name : "Default (User)";
@@ -491,7 +458,6 @@ function renderHeaderAndRightBar() {
   $("btn-send").disabled = !canType;
   updateSendButtonState();
   renderRightSidebarControls();
-  renderWildCardBar();
 }
 
 function renderChatFeed({ scrollToBottom = false } = {}) {
@@ -609,7 +575,6 @@ function renderChatFeed({ scrollToBottom = false } = {}) {
             if (!confirm(confirmMsg)) return;
           }
 
-          stopActiveAudio();
           msg.swipes[msg.activeSwipe] = updatedText;
           chat.messages = chat.messages.slice(0, index + 1);
           reconcileMemoryAfterTruncate(chat);
@@ -644,7 +609,6 @@ function renderChatFeed({ scrollToBottom = false } = {}) {
         prev.textContent = "◀";
         prev.disabled = msg.activeSwipe === 0;
         prev.onclick = async () => {
-          stopActiveAudio();
           msg.activeSwipe--;
           await saveChat(chat);
           renderChatFeed();
@@ -657,7 +621,6 @@ function renderChatFeed({ scrollToBottom = false } = {}) {
         next.textContent = "▶";
         next.disabled = msg.activeSwipe === msg.swipes.length - 1;
         next.onclick = async () => {
-          stopActiveAudio();
           msg.activeSwipe++;
           await saveChat(chat);
           renderChatFeed();
@@ -665,14 +628,6 @@ function renderChatFeed({ scrollToBottom = false } = {}) {
 
         nav.append(prev, counter, next);
         controls.appendChild(nav);
-      }
-
-      // Manual Fish Audio Voice button (assistant messages only)
-      if (msg.role === "assistant" && activeText.trim()) {
-        const btnVoice = makeMsgBtn("🔊 Voice", () => toggleMessageVoice(msg));
-        btnVoice.classList.add("msg-tts-btn");
-        btnVoice.dataset.ttsKey = `${msg.id}:${msg.activeSwipe}`;
-        controls.appendChild(btnVoice);
       }
 
       // Regenerate / New Swipe (last assistant message, not greeting index 0)
@@ -750,11 +705,7 @@ function renderChatFeed({ scrollToBottom = false } = {}) {
   state.lastFeedScrollTop = feed.scrollTop;
   updateScrollBottomButton();
   updateSendButtonState();
-  refreshTtsButtons();
   renderActiveLorePanel();
-  if (!state.isGenerating && isVnModeActive()) {
-    syncVnFromApp();
-  }
 }
 function makeMsgBtn(label, handler) {
   const btn = document.createElement("button");
@@ -766,8 +717,6 @@ function makeMsgBtn(label, handler) {
 
 // --- BOT & CHAT ACTIONS ---
 async function selectBot(botId) {
-  stopActiveAudio();
-  stopActiveSfx();
   state.activeBotId = botId;
   state.editingMsgId = null;
   state.chats = await getChatsByBot(botId);
@@ -831,8 +780,6 @@ async function branchFromMessage(msgIndex) {
     settings: JSON.parse(JSON.stringify(chat.settings)),
     summaryBlocks: JSON.parse(JSON.stringify(chat.summaryBlocks || [])),
     archivedCount: Number(chat.archivedCount) || 0,
-    wildCards: JSON.parse(JSON.stringify(chat.wildCards || [])),
-    wildCardTurnCounter: Number(chat.wildCardTurnCounter) || 0,
   };
 
   const { droppedBlocks } = reconcileMemoryAfterTruncate(branchDraft);
@@ -914,8 +861,6 @@ async function generateAssistantReply() {
   const chat = getActiveChat();
   if (!bot || !chat || state.isGenerating) return;
 
-  stopActiveAudio();
-
   const assistantMsg = {
     id: uid("msg"),
     role: "assistant",
@@ -926,9 +871,7 @@ async function generateAssistantReply() {
   chat.messages.push(assistantMsg);
   await saveChat(chat);
 
-  await runStreamForMessage(bot, chat, assistantMsg, getActiveHistorySlice(chat).slice(0, -1), {
-    isNewTurn: true,
-  });
+  await runStreamForMessage(bot, chat, assistantMsg, getActiveHistorySlice(chat).slice(0, -1));
 }
 
 async function sendUserMessage(overrideText = null) {
@@ -980,7 +923,7 @@ async function regenerateLastMessage() {
   await runStreamForMessage(bot, chat, lastMsg, getActiveHistorySlice(chat).slice(0, -1));
 }
 
-async function runStreamForMessage(bot, chat, targetMsg, historySlice, { isNewTurn = false } = {}) {
+async function runStreamForMessage(bot, chat, targetMsg, historySlice) {
   const persona = getActivePersona();
   const model = resolveActiveModel(bot, chat);
 
@@ -989,7 +932,6 @@ async function runStreamForMessage(bot, chat, targetMsg, historySlice, { isNewTu
   $("btn-send").classList.add("hidden");
   $("btn-stop").classList.remove("hidden");
   $("chat-input").disabled = true;
-  notifyVnStreamStart();
   renderChatFeed({ scrollToBottom: true });
 
   const payloadMessages = buildMessagesPayload({
@@ -1051,13 +993,7 @@ async function runStreamForMessage(bot, chat, targetMsg, historySlice, { isNewTu
     renderChatList();
     renderHeaderAndRightBar();
     renderChatFeed();
-    if (streamSucceeded && isNewTurn) {
-      await handleWildCardTurnComplete(chat);
-    }
-
-    if (isVnModeActive()) {
-      await notifyVnStreamEnd(targetMsg, streamSucceeded);
-    } else if (!isMobile()) {
+    if (!isMobile()) {
       $("chat-input").focus({ preventScroll: true });
     }
   }
@@ -1130,22 +1066,9 @@ function openSettingsModal() {
   $("setting-chat-model").value = state.settings.chatModel || "";
   syncChatModelPreset(state.settings.chatModel);
   $("setting-summary-model").value = state.settings.summaryModel || "";
-  $("setting-wildcard-model").value = state.settings.wildCardModel || "";
   $("setting-allow-fallbacks").checked = state.settings.allowFallbacks !== false;
   $("setting-gist-token").value = state.settings.gistToken || "";
   $("setting-gist-id").value = state.settings.gistId || "";
-  const ttsProv = state.settings.ttsProvider || "openrouter";
-  $("setting-tts-provider").value = ttsProv;
-  $("fish-direct-fields").classList.toggle("hidden", ttsProv === "openrouter");
-  $("setting-fish-api-key").value = state.settings.fishApiKey || "";
-  $("setting-fish-model").value = state.settings.fishModel || "drama-3";
-  $("setting-fish-proxy-url").value = state.settings.fishProxyUrl || "";
-  $("setting-tts-director-model").value = state.settings.ttsDirectorModel || "";
-  $("setting-tts-use-director").checked = state.settings.ttsUseDirector !== false;
-  $("setting-freesound-api-key").value = state.settings.freesoundApiKey || "";
-  const sfxPct = Math.round((state.settings.vnSfxVolume ?? 0.6) * 100);
-  $("setting-sfx-volume").value = String(sfxPct);
-  $("setting-sfx-volume-val").textContent = `${sfxPct}%`;
   renderSyncStatus();
   $("modal-settings").classList.remove("hidden");
 }
@@ -1349,47 +1272,13 @@ function bindEvents() {
       apiKey: $("setting-api-key").value.trim(),
       chatModel: $("setting-chat-model").value.trim(),
       summaryModel: $("setting-summary-model").value.trim(),
-      wildCardModel: $("setting-wildcard-model").value.trim(),
       allowFallbacks: $("setting-allow-fallbacks").checked,
       gistToken: $("setting-gist-token").value.trim(),
       gistId: $("setting-gist-id").value.trim(),
-      ttsProvider: $("setting-tts-provider").value,
-      fishApiKey: $("setting-fish-api-key").value.trim(),
-      fishModel: $("setting-fish-model").value,
-      fishProxyUrl: $("setting-fish-proxy-url").value.trim(),
-      ttsDirectorModel: $("setting-tts-director-model").value.trim(),
-      ttsUseDirector: $("setting-tts-use-director").checked,
-      freesoundApiKey: $("setting-freesound-api-key").value.trim(),
-      vnSfxVolume: Math.max(0, Math.min(1, Number($("setting-sfx-volume").value) / 100)),
     });
     $("modal-settings").classList.add("hidden");
     renderRightSidebarControls();
     showToast("Settings saved");
-  };
-
-  $("setting-tts-provider").addEventListener("change", (e) => {
-    $("fish-direct-fields").classList.toggle("hidden", e.target.value === "openrouter");
-  });
-
-  $("setting-sfx-volume").addEventListener("input", (e) => {
-    $("setting-sfx-volume-val").textContent = `${e.target.value}%`;
-  });
-
-  $("btn-test-sfx").onclick = async () => {
-    const key = $("setting-freesound-api-key").value.trim();
-    const vol = Number($("setting-sfx-volume").value) / 100;
-    const btn = $("btn-test-sfx");
-    btn.disabled = true;
-    btn.textContent = "⏳";
-    try {
-      const hit = await testFreesoundKey(key, vol);
-      showToast(`SFX ready: ${hit.name}`);
-    } catch (err) {
-      showToast(err.message || "Freesound test failed");
-    } finally {
-      btn.disabled = false;
-      btn.textContent = "▶ Test";
-    }
   };
 
   $("btn-export-json").onclick = async () => {
@@ -1483,48 +1372,6 @@ function bindEvents() {
 
   $("btn-open-gallery").onclick = () => openGalleryModal();
 
-  initTts({
-    getActiveBot,
-    getActiveChat,
-    getActivePersona,
-    getSettings: () => state.settings,
-    showToast,
-    onBotUpdated: async () => {
-      state.bots = await getAllBots();
-    },
-  });
-
-  $("btn-open-voices").onclick = () => openVoicesModal();
-
-  initVn({
-    getActiveBot,
-    getActiveChat,
-    getActivePersona,
-    getSettings: () => state.settings,
-    updateSettings: async (patch) => {
-      state.settings = await saveSettings({ ...state.settings, ...patch });
-      return state.settings;
-    },
-    isGenerating: () => state.isGenerating,
-    sendUserMessage: (text) => sendUserMessage(text),
-    regenerateLastMessage: () => regenerateLastMessage(),
-    stopGeneration: () => state.abortController?.abort(),
-    renderMarkdown,
-    showToast,
-    scrollClassicToBottom: () => scrollFeedToBottom(false),
-  });
-
-  $("btn-toggle-vn").onclick = () => toggleVnMode();
-
-  initWildCard({
-    getActiveBot,
-    getActiveChat,
-    getActivePersona,
-    getSettings: () => state.settings,
-    showToast,
-    refreshSidebarControls: () => renderRightSidebarControls(),
-  });
-
   $("btn-export-gallery").onclick = async () => {
     const pack = await exportGalleryPack();
     const blob = new Blob([JSON.stringify(pack)], { type: "application/json" });
@@ -1570,7 +1417,6 @@ function ensureChatSettings(chat) {
   chat.settings.pinnedLoreIds ??= [];
   chat.settings.disabledLoreIds ??= [];
   chat.settings.fallbackMode ??= "inherit";
-  ensureWildCardState(chat);
   return chat.settings;
 }
 
@@ -1609,32 +1455,6 @@ function renderRightSidebarControls() {
   instEl.disabled = !hasChat;
   if (document.activeElement !== instEl) {
     instEl.value = hasChat ? settings.userInstruction : "";
-  }
-
-  // Wild Card (Igor) Controls
-  const wcToggle = $("wildcard-enabled-toggle");
-  const wcSlider = $("wildcard-interval-slider");
-  const wcIntervalVal = $("wildcard-interval-val");
-  const wcStatus = $("wildcard-turn-status");
-  const wcDealBtn = $("btn-wildcard-deal-now");
-
-  if (wcToggle && wcSlider && wcIntervalVal && wcStatus && wcDealBtn) {
-    wcToggle.disabled = !hasChat;
-    wcSlider.disabled = !hasChat || !settings.wildCardEnabled;
-    wcDealBtn.disabled = !hasChat || state.isGenerating;
-    wcToggle.checked = hasChat ? Boolean(settings.wildCardEnabled) : true;
-    const interval = hasChat ? settings.wildCardInterval : 3;
-    wcSlider.value = String(interval);
-    wcIntervalVal.textContent = `Every ${interval} turns`;
-
-    if (!hasChat) {
-      wcStatus.textContent = "Select a chat to configure Igor's Wild Card.";
-    } else if (!settings.wildCardEnabled) {
-      wcStatus.textContent = `Paused · ${chat.wildCards?.length || 0} active card(s)`;
-    } else {
-      const left = Math.max(1, interval - (Number(chat.wildCardTurnCounter) || 0));
-      wcStatus.textContent = `Next Special Event in ${left} turn${left === 1 ? "" : "s"} · ${chat.wildCards?.length || 0} active`;
-    }
   }
 
   $("btn-manage-lore").disabled = !getActiveBot();
@@ -1842,34 +1662,6 @@ function bindPhase2Events() {
     });
   });
 
-  // Wild Card (Igor) Right Sidebar Controls
-  $("wildcard-enabled-toggle").addEventListener("change", async (e) => {
-    const chat = getActiveChat();
-    if (!chat) return;
-    ensureChatSettings(chat).wildCardEnabled = e.target.checked;
-    await saveChat(chat);
-    renderRightSidebarControls();
-  });
-
-  $("wildcard-interval-slider").addEventListener("input", (e) => {
-    $("wildcard-interval-val").textContent = `Every ${e.target.value} turns`;
-  });
-
-  $("wildcard-interval-slider").addEventListener("change", async (e) => {
-    const chat = getActiveChat();
-    if (!chat) return;
-    const val = Math.max(2, Math.min(5, Number(e.target.value) || 3));
-    ensureChatSettings(chat).wildCardInterval = val;
-    await saveChat(chat);
-    renderRightSidebarControls();
-  });
-
-  $("btn-wildcard-deal-now").addEventListener("click", () => {
-    if (state.isGenerating) return;
-    closeMobileDrawers();
-    triggerWildCardEvent({ manual: true });
-  });
-
   // Priority User Custom Instruction (debounced auto-save)
   let instTimer = null;
   $("user-custom-instruction").addEventListener("input", (e) => {
@@ -1968,7 +1760,6 @@ function bindPhase2Events() {
 
     bot.lore = (bot.lore || []).filter((p) => p.id !== state.editingLoreId);
     await deleteGallery(`lore:${state.editingLoreId}`);
-    await deleteVnAsset(`char:lore:${state.editingLoreId}`);
     await saveBot(bot);
     state.bots = await getAllBots();
     $("lore-editor-form").classList.add("hidden");
