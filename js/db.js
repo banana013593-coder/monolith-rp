@@ -140,6 +140,7 @@ export async function saveChat(chat) {
     settings: {
       length: "medium",
       difficulty: 2,
+      friction: 3,
       userInstruction: "",
       modelSlug: "",
       pinnedLoreIds: [],

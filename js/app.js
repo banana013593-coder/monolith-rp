@@ -1408,10 +1408,19 @@ const DIFFICULTY_HINTS = {
   4: "Deadlock (Extreme): deep prompt override — unfair odds, zero plot armor, ruthless individuality.",
 };
 
+const FRICTION_HINTS = {
+  1: "Zero (Extreme): deep prompt override — no lecturing, judgment, rejection, or trauma; characters keep their personality and roll with the scene.",
+  2: "Low: relaxed & smooth — brushes off bold or unconventional moves without scolding or heavy fallout.",
+  3: "Normal: natural story reactions and believable stakes without preachy lectures.",
+  4: "High: real social & emotional pushback — unconventional or risky moves carry tangible fallout.",
+  5: "Brutal (Extreme): deep prompt override — unforgiving judgment, rejection, and lasting consequences with no free passes.",
+};
+
 function ensureChatSettings(chat) {
   if (!chat.settings) chat.settings = {};
   chat.settings.length ??= "medium";
   chat.settings.difficulty ??= 2;
+  chat.settings.friction ??= 3;
   chat.settings.userInstruction ??= "";
   chat.settings.modelSlug ??= "";
   chat.settings.pinnedLoreIds ??= [];
@@ -1449,6 +1458,14 @@ function renderRightSidebarControls() {
     btn.classList.toggle("active", hasChat && Number(btn.dataset.difficulty) === diffVal);
   });
   $("difficulty-hint").textContent = DIFFICULTY_HINTS[diffVal] ?? DIFFICULTY_HINTS[2];
+
+  // Friction buttons
+  const frictionVal = hasChat && settings.friction != null ? Number(settings.friction) : 3;
+  document.querySelectorAll("#friction-selector .seg-btn").forEach((btn) => {
+    btn.disabled = !hasChat;
+    btn.classList.toggle("active", hasChat && Number(btn.dataset.friction) === frictionVal);
+  });
+  $("friction-hint").textContent = FRICTION_HINTS[frictionVal] ?? FRICTION_HINTS[3];
 
   // Priority User Custom Instruction
   const instEl = $("user-custom-instruction");
@@ -1657,6 +1674,17 @@ function bindPhase2Events() {
       const chat = getActiveChat();
       if (!chat) return;
       ensureChatSettings(chat).difficulty = Number(btn.dataset.difficulty);
+      await saveChat(chat);
+      renderRightSidebarControls();
+    });
+  });
+
+  // Friction segmented control
+  document.querySelectorAll("#friction-selector .seg-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const chat = getActiveChat();
+      if (!chat) return;
+      ensureChatSettings(chat).friction = Number(btn.dataset.friction);
       await saveChat(chat);
       renderRightSidebarControls();
     });

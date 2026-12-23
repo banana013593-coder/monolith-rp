@@ -179,6 +179,28 @@
         </div>
 
         <div class="control-group">
+          <label>Friction / Consequences</label>
+          <div id="friction-selector" class="segmented-control segmented-control-5">
+            <button type="button" class="seg-btn seg-btn-stack is-extreme-low" data-friction="1" title="Zero Friction (Deep Override)">
+              <span class="seg-num">1</span><span class="seg-lbl">Zero</span>
+            </button>
+            <button type="button" class="seg-btn seg-btn-stack" data-friction="2" title="Low Friction">
+              <span class="seg-num">2</span><span class="seg-lbl">Low</span>
+            </button>
+            <button type="button" class="seg-btn seg-btn-stack active" data-friction="3" title="Normal Friction">
+              <span class="seg-num">3</span><span class="seg-lbl">Normal</span>
+            </button>
+            <button type="button" class="seg-btn seg-btn-stack" data-friction="4" title="High Friction">
+              <span class="seg-num">4</span><span class="seg-lbl">High</span>
+            </button>
+            <button type="button" class="seg-btn seg-btn-stack is-extreme-high" data-friction="5" title="Brutal Consequences (Deep Override)">
+              <span class="seg-num">5</span><span class="seg-lbl">Brutal</span>
+            </button>
+          </div>
+          <small id="friction-hint" class="hint">Normal: natural story reactions and believable stakes without preachy lectures.</small>
+        </div>
+
+        <div class="control-group">
           <label for="user-custom-instruction">User Custom Instruction (Top Priority)</label>
           <textarea
             id="user-custom-instruction"

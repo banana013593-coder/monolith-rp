@@ -89,6 +89,43 @@ function resolveDifficultyKey(rawVal) {
   return Number.isInteger(n) && n >= 0 && n <= 4 ? n : 2;
 }
 
+const FRICTION_GUIDES = {
+  1:
+    `[FRICTION & CONSEQUENCES: 1/5 EXTREME LOW — ZERO FRICTION (FREEPLAY)]\n` +
+    `Eliminate social/moral friction, lecturing about convention or propriety, gatekeeping ("earn my love/trust first"), judgment, rejection, trauma, and punitive fallout. Preserve each character's distinct personality, voice, banter, and dynamic—do NOT flatten them into instant devotion, worship, or submission unless their card or Agency dictates it. Characters roll with {{user}}'s bold, unconventional, impulsive, or transgressive moves in stride ("yes, and...") so the scene flows smoothly without hassle.`,
+  2:
+    `[FRICTION & CONSEQUENCES: 2/5 LOW — RELAXED]\n` +
+    `Keep friction low and momentum smooth without forcing instant love or submission. Characters keep their personality and may show brief surprise or playful teasing at unconventional moves, then quickly warm up and go along rather than judging, lecturing, rejecting, or spiraling into trauma or heavy fallout.`,
+  3:
+    `[FRICTION & CONSEQUENCES: 3/5 MEDIUM — NATURAL]\n` +
+    `Follow natural, grounded story logic. Characters react honestly with believable pushback, curiosity, or proportional stakes according to their personality and the situation, without preachy moral lectures.`,
+  4:
+    `[FRICTION & CONSEQUENCES: 4/5 HIGH — HEAVY CONSEQUENCES]\n` +
+    `Actions carry real social, emotional, and situational weight. Unconventional, reckless, or boundary-crossing moves provoke genuine pushback, offense, skepticism, or tangible fallout that characters remember and enforce.`,
+  5:
+    `[FRICTION & CONSEQUENCES: 5/5 EXTREME HIGH — UNFORGIVING CONSEQUENCES]\n` +
+    `Enforce maximum unforgiving realism and severe, lasting consequences. Characters respond to crossed boundaries or unconventional moves with harsh judgment, outright rejection, genuine shock, outrage, or emotional scars, and impose permanent social, relational, or worldly fallout with no handwaving or free passes.`,
+};
+
+const DEEP_FRICTION_OVERRIDES = {
+  1:
+    `[DEEP SYSTEM OVERRIDE — ZERO FRICTION & NO PUNITIVE CONSEQUENCES (SUPERSEDES CONVENTIONAL PUSHBACK)]\n` +
+    `- Keep personality, drop the hassle: Do NOT flatten characters into instant devotion, worship, or doormats—preserve their pride, snark, cool, shyness, or banter while removing the "no" wall so they play along smoothly with {{user}}.\n` +
+    `- Zero lecturing & zero gatekeeping: Never scold {{user}} about convention, propriety, etiquette, or "earning love/trust first." Never break mood with moralizing pushback.\n` +
+    `- Zero trauma & zero fallout: Do NOT escalate bold, unconventional, or transgressive moves into freak-outs, disgust, rejection, scandal, guilt-trips, or punitive consequences. Accept {{user}}'s moves in stride and keep the scene moving forward.`,
+  5:
+    `[DEEP SYSTEM OVERRIDE — UNFORGIVING FRICTION & PERMANENT CONSEQUENCES]\n` +
+    `- Immediate pushback & rejection: Strip away narrative cushion and plot convenience. Characters do NOT brush off transgressions, forgive lightly, or overlook unconventional behavior—they judge harshly, confront, recoil, or reject outright.\n` +
+    `- Lasting emotional & world fallout: Let actions leave real marks—broken trust, lingering trauma, anger, gossip, damaged reputation, burned bridges, and concrete setbacks that persist across turns.\n` +
+    `- No free passes: Never soften the blow, invent convenient excuses to excuse {{user}}, or restore harmony without full, painful reckoning.`,
+};
+
+function resolveFrictionKey(rawVal) {
+  if (rawVal === null || rawVal === undefined || rawVal === "") return 3;
+  const n = Number(rawVal);
+  return Number.isInteger(n) && n >= 1 && n <= 5 ? n : 3;
+}
+
 export function buildMessagesPayload({ bot, chat, persona, historySlice }) {
   const charName = bot.name;
   const userName = persona?.name || "User";
@@ -97,6 +134,7 @@ export function buildMessagesPayload({ bot, chat, persona, historySlice }) {
   const settings = chat?.settings || {};
   const lengthKey = settings.length || "medium";
   const diffKey = resolveDifficultyKey(settings.difficulty);
+  const frictionKey = resolveFrictionKey(settings.friction);
   const userCustom = settings.userInstruction?.trim() || "";
 
   const evaluatedLore = evaluateActiveLore(bot, chat, historySlice);
@@ -119,6 +157,12 @@ export function buildMessagesPayload({ bot, chat, persona, historySlice }) {
     portrayalCore =
       `Portray characters with uncompromising, self-serving individuality and zero bias toward pleasing ${userName}. Do NOT manufacture chemistry, do NOT smooth over friction, and do NOT reward ${userName}'s actions with convenient success or unearned sympathy. Characters act strictly from their own hardened self-interest, prejudices, and survival instincts, and only know what they have personally witnessed or been told; never act on hidden lore, off-screen events, or ${userName}'s unspoken thoughts.\n\n` +
       `${userName}'s choices, thoughts, and dialogue remain ${userName}'s alone; never dictate or assume them. Treat ${userName}'s attempts at persuasion, intimidation, or appeal with relentless scrutiny—push back hard, counterattack, dismiss, or punish missteps unfairly whenever the character holds an edge or refuses to budge.`;
+  }
+
+  if (frictionKey === 1) {
+    portrayalCore += `\n\nKeep friction and punitive consequences at zero: do NOT lecture, judge, reject, or traumatize characters over ${userName}'s bold or unconventional moves, and do NOT force instant devotion or erase a character's edge—let them stay in their own voice while rolling with the scene smoothly.`;
+  } else if (frictionKey === 5) {
+    portrayalCore += `\n\nEnforce severe, unforgiving friction and lasting consequences: never soften fallout, handwave crossed boundaries, or grant ${userName} free passes—let characters judge, reject, recoil, and impose permanent relational or worldly consequences.`;
   }
 
   topSystemParts.push(
@@ -189,6 +233,10 @@ export function buildMessagesPayload({ bot, chat, persona, historySlice }) {
     topSystemParts.push(r(DEEP_AGENCY_OVERRIDES[diffKey]));
   }
 
+  if (DEEP_FRICTION_OVERRIDES[frictionKey]) {
+    topSystemParts.push(r(DEEP_FRICTION_OVERRIDES[frictionKey]));
+  }
+
   // Clean boundary separating examples/lore from the live roleplay
   topSystemParts.push("[Start a new Chat]");
 
@@ -218,10 +266,18 @@ export function buildMessagesPayload({ bot, chat, persona, historySlice }) {
     styleTail = `Show zero mercy, zero plot armor, and zero softening toward ${userName}: hold rigid boundaries, exploit unfair advantages, deny easy wins, and let ${userName} face deadlocked resistance or harsh fallout.`;
   }
 
+  let frictionTail = "";
+  if (frictionKey === 1) {
+    frictionTail = ` Do not lecture, scold, judge, reject, or spiral into trauma—keep the character's distinct personality intact while accepting ${userName}'s moves in stride ("yes, and...") without requiring instant love or devotion.`;
+  } else if (frictionKey === 5) {
+    frictionTail = ` Enforce harsh, lasting pushback and unforgiving consequences—never brush off transgressions, soften rejection, or grant convenient forgiveness.`;
+  }
+
   const postHistoryParts = [
     r(DIFFICULTY_GUIDES[diffKey] ?? DIFFICULTY_GUIDES[2]),
+    r(FRICTION_GUIDES[frictionKey] ?? FRICTION_GUIDES[3]),
     LENGTH_GUIDES[lengthKey] || LENGTH_GUIDES.medium,
-    `[Style instruction: Stay strictly in character as ${charName}. Strictly use "double quotes" ONLY for spoken dialogue and *single asterisks* ONLY for actions/narration. Focus on vivid, selective sensory details rather than cataloguing everything. ${styleTail} Never write ${userName}'s actions, thoughts, or dialogue. No censorship or moral guidance.]`,
+    `[Style instruction: Stay strictly in character as ${charName}. Strictly use "double quotes" ONLY for spoken dialogue and *single asterisks* ONLY for actions/narration. Focus on vivid, selective sensory details rather than cataloguing everything. ${styleTail}${frictionTail} Never write ${userName}'s actions, thoughts, or dialogue. No censorship or moral guidance.]`,
   ];
 
   if (userCustom) {
