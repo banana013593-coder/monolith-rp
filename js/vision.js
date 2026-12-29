@@ -44,6 +44,8 @@ STRICT RULES:
   - "1", "2", "3" = Key objects, cover, furniture, or landmarks
   - " " (space) = outside area / void
 - Choose "Top-Down Map" for room/street layouts and positioning, or "Front/Stage View" when vertical height, posture, elevation, or face-to-face alignment matters more.
+- Every character currently in the scene (U and A/B/C) and every symbol listed in "legend" MUST actually be placed inside "grid" — never omit a character or object from "grid" that appears in "legend".
+- Keep spatial orientation consistent across "grid", arrows, "legend", and "clarifications" (row 0 is top/North; bottom row is South).
 - Never invent extra rooms or clutter. Only map what matters to understand the latest bot message.
 - Keep "legend" and "clarifications" short, literal, and jargon-free. Use [] for "clarifications" if no vague terms need translating.`;
 
@@ -154,9 +156,29 @@ export function selectContextMessages(chat, bot, persona) {
   return { target, contextMessages, userName, charName };
 }
 
-export function buildVisionCacheKey(chat, contextInfo) {
+export function resolveVisionModel({ settings, bot, chat }) {
+  return (
+    settings?.summaryModel?.trim() ||
+    chat?.settings?.modelSlug?.trim() ||
+    bot?.modelSlug?.trim() ||
+    settings?.chatModel?.trim() ||
+    ""
+  );
+}
+
+export function resolveVisionAllowFallbacks({ settings, chat, resolveAllowFallbacks }) {
+  if (settings?.summaryModel?.trim()) {
+    return settings.allowFallbacks !== false;
+  }
+  return resolveAllowFallbacks
+    ? resolveAllowFallbacks(chat)
+    : settings?.allowFallbacks !== false;
+}
+
+export function buildVisionCacheKey(chat, contextInfo, model = "") {
   const { target, contextMessages, userName, charName } = contextInfo;
   const fingerprint = JSON.stringify({
+    model: String(model || "").trim(),
     userName,
     charName,
     messages: contextMessages.map((m) => [m.id, m.role, m.activeSwipe, m.text]),
@@ -447,6 +469,7 @@ function renderLoadingState(model) {
   const modelLine = model
     ? `<small class="hint">${escapeHtml(model)}</small>`
     : "";
+  body.scrollTop = 0;
   body.innerHTML = `
     <div class="vision-loading">
       <div class="vision-spinner" aria-hidden="true"></div>
@@ -461,6 +484,7 @@ function renderErrorState(message, rawResponse = "") {
   if (!body) return;
 
   const hasRaw = typeof rawResponse === "string" && rawResponse.length > 0;
+  body.scrollTop = 0;
   body.innerHTML = `
     <div class="vision-error-box">
       <div class="vision-error-title">Could not generate scene map</div>
@@ -570,6 +594,7 @@ function renderVisionResult(data) {
       `
       : "";
 
+  body.scrollTop = 0;
   body.innerHTML = `
     <div class="vision-scene-header">
       <div class="vision-location">${escapeHtml(data.location)}</div>
@@ -630,8 +655,12 @@ async function generateVision({ bot, chat, persona, contextInfo, cacheKey, force
 
   const settings = ctx.getSettings?.() || {};
   const apiKey = settings.apiKey || "";
-  const model = ctx.resolveActiveModel(bot, chat) || "";
-  const allowFallbacks = ctx.resolveAllowFallbacks(chat);
+  const model = resolveVisionModel({ settings, bot, chat });
+  const allowFallbacks = resolveVisionAllowFallbacks({
+    settings,
+    chat,
+    resolveAllowFallbacks: ctx.resolveAllowFallbacks,
+  });
 
   const regenBtn = $("btn-vision-regenerate");
   if (regenBtn) regenBtn.disabled = true;
@@ -726,7 +755,9 @@ export function openVisionModal() {
     return;
   }
 
-  const cacheKey = buildVisionCacheKey(chat, contextInfo);
+  const settings = ctx.getSettings?.() || {};
+  const model = resolveVisionModel({ settings, bot, chat });
+  const cacheKey = buildVisionCacheKey(chat, contextInfo, model);
   visionState.lastTargetInfo = { bot, chat, persona, contextInfo, cacheKey };
   visionState.isOpen = true;
 
@@ -777,7 +808,9 @@ export function initVision(ctx) {
         ctx.showToast?.("No bot message to visualize yet");
         return;
       }
-      const cacheKey = buildVisionCacheKey(chat, contextInfo);
+      const settings = ctx.getSettings?.() || {};
+      const model = resolveVisionModel({ settings, bot, chat });
+      const cacheKey = buildVisionCacheKey(chat, contextInfo, model);
       visionState.lastTargetInfo = { bot, chat, persona, contextInfo, cacheKey };
       generateVision({ bot, chat, persona, contextInfo, cacheKey, force: true });
     };
