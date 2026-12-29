@@ -70,6 +70,13 @@
           </div>
         </div>
         <div class="header-right">
+          <button id="btn-open-vision" class="vision-header-btn" type="button" title="Vision — Available after the bot sends a message" aria-label="Vision Scene Visualizer" disabled>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+              <circle cx="12" cy="12" r="3"></circle>
+            </svg>
+            <span class="vision-btn-label">Vision</span>
+          </button>
           <button id="btn-open-gallery" class="icon-btn gallery-header-btn hidden" title="Character Reference Images">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
@@ -592,6 +599,23 @@
       <div id="lightbox-caption" class="lightbox-caption"></div>
     </div>
     <button type="button" id="lightbox-next" class="icon-btn lightbox-nav lightbox-next" title="Next">▶</button>
+  </div>
+
+  <!-- MODAL: VISION (SCENE VISUALIZER) -->
+  <div id="modal-vision" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="vision-modal-title">
+    <div class="modal-card modal-vision-card">
+      <div class="modal-header vision-modal-header">
+        <div class="vision-header-title-wrap">
+          <h3 id="vision-modal-title">Vision</h3>
+          <small id="vision-modal-sub" class="hint" style="margin-top:1px;">Scene spatial snapshot</small>
+        </div>
+        <div class="vision-header-actions">
+          <button type="button" id="btn-vision-regenerate" class="btn btn-secondary btn-sm" title="Generate a fresh scene map">↻ Regenerate</button>
+          <button type="button" id="btn-vision-close" class="icon-btn" title="Close" aria-label="Close Vision">✕</button>
+        </div>
+      </div>
+      <div id="vision-modal-body" class="modal-body vision-modal-body"></div>
+    </div>
   </div>
 
   <!-- TOAST NOTIFICATION -->

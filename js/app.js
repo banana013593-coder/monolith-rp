@@ -30,6 +30,7 @@ import {
 
 import { parseBotJson } from "./importer.js";
 import { initGallery, openGalleryModal, refreshGalleryBadge } from "./gallery.js";
+import { initVision, openVisionModal, updateVisionButtonState } from "./vision.js";
 
 import {
   SUMMARY_TRIGGER_COUNT,
@@ -458,6 +459,7 @@ function renderHeaderAndRightBar() {
   $("btn-send").disabled = !canType;
   updateSendButtonState();
   renderRightSidebarControls();
+  updateVisionButtonState();
 }
 
 function renderChatFeed({ scrollToBottom = false } = {}) {
@@ -474,6 +476,7 @@ function renderChatFeed({ scrollToBottom = false } = {}) {
       </div>
     `;
     updateScrollBottomButton();
+    updateVisionButtonState();
     return;
   }
 
@@ -706,6 +709,7 @@ function renderChatFeed({ scrollToBottom = false } = {}) {
   updateScrollBottomButton();
   updateSendButtonState();
   renderActiveLorePanel();
+  updateVisionButtonState();
 }
 function makeMsgBtn(label, handler) {
   const btn = document.createElement("button");
@@ -1371,6 +1375,19 @@ function bindEvents() {
   });
 
   $("btn-open-gallery").onclick = () => openGalleryModal();
+
+  initVision({
+    getActiveBot,
+    getActiveChat,
+    getActivePersona,
+    getSettings: () => state.settings,
+    resolveActiveModel,
+    resolveAllowFallbacks,
+    isGenerating: () => state.isGenerating,
+    showToast,
+  });
+
+  $("btn-open-vision").onclick = () => openVisionModal();
 
   $("btn-export-gallery").onclick = async () => {
     const pack = await exportGalleryPack();
