@@ -20,7 +20,7 @@ import {
   importGalleryPack,
 } from "./db.js";
 
-import { buildMessagesPayload, streamCompletion, replacePlaceholders } from "./api.js";
+import { buildMessagesPayload, analyzePromptBudget, streamCompletion, replacePlaceholders } from "./api.js";
 
 import {
   LORE_TYPES,
@@ -33,14 +33,17 @@ import { initGallery, openGalleryModal, refreshGalleryBadge } from "./gallery.js
 import { initVision, openVisionModal, updateVisionButtonState } from "./vision.js";
 
 import {
-  SUMMARY_TRIGGER_COUNT,
-  SUMMARY_CHUNK_SIZE,
-  MAX_SUMMARY_BLOCKS,
+  MEMORY_PRESETS,
+  MIN_CHUNK_MESSAGES,
+  normalizeMemoryConfig,
   getSafeArchivedCount,
   getActiveHistorySlice,
-  getBlockEndCount,
+  estimateTokens,
   reconcileMemoryAfterTruncate,
+  adjustMemoryAfterSingleDelete,
   processRollingMemory,
+  rebuildMasterSummary,
+  refreshStateCard,
 } from "./memory.js";
 
 // --- APP STATE ---
@@ -58,6 +61,9 @@ const state = {
   loreFilter: "all",
   editingLoreId: null,
   isSummarizing: false,
+  memoryModalTab: "blocks",
+  memoryBlockFilter: "all",
+  pendingChunkMaxTokens: MEMORY_PRESETS["200k-balanced"].chunkMaxTokens,
   autoScrollLocked: true,
   lastFeedScrollTop: 0,
 };
@@ -505,9 +511,10 @@ function renderChatFeed({ scrollToBottom = false } = {}) {
   chat.messages.forEach((msg, index) => {
     const archivedCutoff = getSafeArchivedCount(chat);
     if (archivedCutoff > 0 && index === archivedCutoff) {
+      const totalBlocks = Array.isArray(chat.summaryBlocks) ? chat.summaryBlocks.length : 0;
       const divider = document.createElement("div");
       divider.className = "memory-divider";
-      divider.textContent = `Memory Cutoff · ${archivedCutoff} earlier messages compressed into ${chat.summaryBlocks?.length || 0} block(s)`;
+      divider.textContent = `Memory Cutoff · ${archivedCutoff} earlier message${archivedCutoff === 1 ? "" : "s"} in ${totalBlocks} archived block${totalBlocks === 1 ? "" : "s"}`;
       feed.appendChild(divider);
     }
     const row = document.createElement("div");
@@ -784,9 +791,11 @@ async function branchFromMessage(msgIndex) {
     settings: JSON.parse(JSON.stringify(chat.settings)),
     summaryBlocks: JSON.parse(JSON.stringify(chat.summaryBlocks || [])),
     archivedCount: Number(chat.archivedCount) || 0,
+    masterSummary: chat.masterSummary ? JSON.parse(JSON.stringify(chat.masterSummary)) : null,
+    stateCard: chat.stateCard ? JSON.parse(JSON.stringify(chat.stateCard)) : null,
   };
 
-  const { droppedBlocks } = reconcileMemoryAfterTruncate(branchDraft);
+  const { droppedBlocks, resetMaster, resetStateCard } = reconcileMemoryAfterTruncate(branchDraft);
   const branch = await saveChat(branchDraft);
 
   state.chats = await getChatsByBot(chat.botId);
@@ -794,9 +803,13 @@ async function branchFromMessage(msgIndex) {
   renderChatList();
   renderHeaderAndRightBar();
   renderChatFeed({ scrollToBottom: true });
+  const clearedParts = [];
+  if (droppedBlocks > 0) clearedParts.push(`${droppedBlocks} block${droppedBlocks === 1 ? "" : "s"}`);
+  if (resetMaster) clearedParts.push("master synopsis");
+  if (resetStateCard) clearedParts.push("state card");
   showToast(
-    droppedBlocks > 0
-      ? `Branched into new chat (cleared ${droppedBlocks} future memory block${droppedBlocks === 1 ? "" : "s"})`
+    clearedParts.length > 0
+      ? `Branched into new chat (cleared future ${clearedParts.join(", ")})`
       : "Branched into new chat"
   );
 }
@@ -811,13 +824,17 @@ async function rewindToMessage(msgIndex) {
   if (!confirm(warning)) return;
 
   chat.messages = chat.messages.slice(0, msgIndex + 1);
-  const { droppedBlocks } = reconcileMemoryAfterTruncate(chat);
+  const { droppedBlocks, resetMaster, resetStateCard } = reconcileMemoryAfterTruncate(chat);
   await saveChat(chat);
   renderChatList();
   renderHeaderAndRightBar();
   renderChatFeed();
-  if (droppedBlocks > 0) {
-    showToast(`Rewound & unarchived ${droppedBlocks} future memory block${droppedBlocks === 1 ? "" : "s"}`);
+  if (droppedBlocks > 0 || resetMaster || resetStateCard) {
+    const parts = [];
+    if (droppedBlocks > 0) parts.push(`${droppedBlocks} block${droppedBlocks === 1 ? "" : "s"}`);
+    if (resetMaster) parts.push("master synopsis");
+    if (resetStateCard) parts.push("state card");
+    showToast(`Rewound & cleared future ${parts.join(", ")}`);
   }
 }
 
@@ -825,19 +842,8 @@ async function deleteSingleMessage(msgIndex) {
   const chat = getActiveChat();
   if (!chat) return;
 
-  const prevArchived = Number(chat.archivedCount) || 0;
   chat.messages.splice(msgIndex, 1);
-
-  if (msgIndex < prevArchived) {
-    const blocks = Array.isArray(chat.summaryBlocks) ? chat.summaryBlocks : [];
-    blocks.forEach((b, i) => {
-      const end = getBlockEndCount(b, i, blocks.length, prevArchived);
-      b.endCount = msgIndex < end ? Math.max(0, end - 1) : end;
-    });
-    chat.archivedCount = Math.max(0, prevArchived - 1);
-  }
-
-  reconcileMemoryAfterTruncate(chat, { onlyImpossible: true });
+  adjustMemoryAfterSingleDelete(chat, msgIndex);
   await saveChat(chat);
   renderChatList();
   renderHeaderAndRightBar();
@@ -943,6 +949,7 @@ async function runStreamForMessage(bot, chat, targetMsg, historySlice) {
     chat,
     persona,
     historySlice,
+    memoryConfig: state.settings?.memoryConfig,
   });
 
   const feed = $("chat-feed");
@@ -1815,243 +1822,722 @@ function bindPhase2Events() {
   };
 }
 
-// ===== PHASE 4: ROLLING MEMORY COMPRESSOR & CLOUD SYNC =====
+// ===== PHASE 4: HIERARCHICAL MEMORY & CLOUD SYNC =====
 
-function renderMemoryStatus() {
-const el = $("memory-status-summary");
-const btn = $("btn-open-memory");
-const chat = getActiveChat();
-
-if (!chat) {
- el.textContent = `0 / ${SUMMARY_TRIGGER_COUNT} active · 0 blocks`;
- btn.disabled = true;
- return;
+function formatTokenCount(tokens) {
+  const v = Number(tokens) || 0;
+  if (v >= 1000) {
+    const k = v / 1000;
+    return `${k >= 100 ? Math.round(k) : Number(k.toFixed(1))}k`;
+  }
+  return String(Math.round(v));
 }
 
-btn.disabled = false;
-const activeCount = getActiveHistorySlice(chat).length;
-const blockCount = Array.isArray(chat.summaryBlocks) ? chat.summaryBlocks.length : 0;
-el.textContent = `${activeCount} / ${SUMMARY_TRIGGER_COUNT} active · ${blockCount} block${blockCount === 1 ? "" : "s"}`;
+function getLiveBudget(chat = getActiveChat()) {
+  const bot = getActiveBot();
+  const persona = getActivePersona();
+  return analyzePromptBudget({
+    bot,
+    chat,
+    persona,
+    memoryConfig: state.settings?.memoryConfig,
+  });
+}
+
+function renderMemoryStatus() {
+  const el = $("memory-status-summary");
+  const btn = $("btn-open-memory");
+  const fillEl = $("memory-meter-fill");
+  const captionEl = $("memory-meter-caption");
+  const chat = getActiveChat();
+  const config = normalizeMemoryConfig(state.settings?.memoryConfig);
+
+  if (!chat) {
+    const trig = Math.floor(config.safeContextTokens * config.triggerRatio);
+    el.textContent = `0 active · 0 blocks`;
+    btn.disabled = true;
+    if (fillEl) {
+      fillEl.style.width = "0%";
+      fillEl.classList.remove("is-warn", "is-hot");
+    }
+    if (captionEl) {
+      captionEl.textContent = `0 / ${formatTokenCount(trig)} trigger · ${formatTokenCount(config.safeContextTokens)} ceiling`;
+    }
+    return;
+  }
+
+  btn.disabled = false;
+  const budget = getLiveBudget(chat);
+  const sel = budget.selection;
+  const totalBlocks = sel?.totalBlocks || 0;
+  const recentCount = sel?.recentBlocks?.length || 0;
+  const recalledCount = sel?.retrievedBlocks?.length || 0;
+
+  if (totalBlocks > 0) {
+    const detail = recalledCount > 0
+      ? `${recentCount} recent, ${recalledCount} recalled`
+      : `${recentCount} recent`;
+    el.textContent = `${budget.activeMessageCount} active · ${totalBlocks} block${totalBlocks === 1 ? "" : "s"} (${detail})`;
+  } else {
+    el.textContent = `${budget.activeMessageCount} active · 0 blocks`;
+  }
+
+  if (fillEl) {
+    const pct = Math.min(100, Math.round(budget.triggerProgressRatio * 100));
+    fillEl.style.width = `${pct}%`;
+    fillEl.classList.toggle("is-hot", budget.triggerProgressRatio >= 0.92);
+    fillEl.classList.toggle(
+      "is-warn",
+      budget.triggerProgressRatio >= 0.75 && budget.triggerProgressRatio < 0.92
+    );
+  }
+
+  if (captionEl) {
+    captionEl.textContent = `~${formatTokenCount(budget.totalTokens)} / ${formatTokenCount(budget.triggerTokens)} trigger · ${formatTokenCount(budget.safeContextTokens)} ceiling`;
+  }
 }
 
 async function checkAndRunMemoryCompression(bot, chat) {
   if (state.isSummarizing) return;
   const persona = getActivePersona();
+  const prevArchived = getSafeArchivedCount(chat);
+  const prevBlocks = Array.isArray(chat.summaryBlocks) ? chat.summaryBlocks.length : 0;
   state.isSummarizing = true;
+
   try {
-    const compressed = await processRollingMemory({
+    const budget = analyzePromptBudget({
+      bot,
+      chat,
+      persona,
+      memoryConfig: state.settings?.memoryConfig,
+    });
+    const result = await processRollingMemory({
       chat,
       bot,
       persona,
       settings: state.settings,
+      overheadTokens: budget.overheadTokens,
+      evaluatedLore: budget.evaluatedLore,
       onStatus: (msg) => showToast(msg),
     });
-    if (compressed) {
+
+    if (
+      result.compressed ||
+      getSafeArchivedCount(chat) !== prevArchived ||
+      (chat.summaryBlocks?.length || 0) !== prevBlocks
+    ) {
       await saveChat(chat);
-      showToast(`Memory updated (${chat.summaryBlocks.length} block${chat.summaryBlocks.length === 1 ? "" : "s"})`);
+      const parts = [];
+      if (result.blocksAdded > 0) parts.push(`+${result.blocksAdded} block${result.blocksAdded === 1 ? "" : "s"}`);
+      if (result.masterUpdated) parts.push("master updated");
+      if (result.stateCardUpdated) parts.push("state updated");
+      const summaryLabel = parts.length > 0 ? parts.join(" · ") : `${chat.summaryBlocks.length} archived`;
+      showToast(`Memory updated (${summaryLabel})`);
+    }
+    if (result.warnings?.length) {
+      showToast(result.warnings[0]);
     }
   } catch (err) {
+    if (
+      getSafeArchivedCount(chat) !== prevArchived ||
+      (chat.summaryBlocks?.length || 0) !== prevBlocks
+    ) {
+      await saveChat(chat);
+    }
     showToast(`Memory summary error: ${err.message}`);
   } finally {
     state.isSummarizing = false;
   }
 }
 
+function applyMemoryModalTab(tabKey) {
+  state.memoryModalTab = tabKey;
+  document.querySelectorAll(".mem-tab-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.memTab === tabKey);
+  });
+  ["blocks", "state", "budget"].forEach((key) => {
+    const panel = $(`mem-tab-${key}`);
+    if (panel) {
+      panel.classList.toggle("hidden", key !== tabKey);
+      panel.classList.toggle("active", key === tabKey);
+    }
+  });
+}
+
+function flushMemoryBlockInputs(chat) {
+  if (!chat || !Array.isArray(chat.summaryBlocks)) return;
+  document.querySelectorAll("#memory-blocks-list textarea[data-block-index]").forEach((ta) => {
+    const idx = Number(ta.dataset.blockIndex);
+    const block = chat.summaryBlocks[idx];
+    if (block) {
+      block.content = ta.value.trim();
+      block.tokenEstimate = estimateTokens(block.content);
+    }
+  });
+  document.querySelectorAll("#memory-blocks-list input[data-kw-index]").forEach((inp) => {
+    const idx = Number(inp.dataset.kwIndex);
+    const block = chat.summaryBlocks[idx];
+    if (block) {
+      block.keywords = inp.value
+        .split(",")
+        .map((k) => k.trim())
+        .filter(Boolean);
+    }
+  });
+}
+
+function renderMemoryBudgetStrip(budget) {
+  const strip = $("memory-budget-strip");
+  if (!strip) return;
+
+  const pct = Math.min(100, Math.round(budget.triggerProgressRatio * 100));
+  const fillClass = budget.triggerProgressRatio >= 0.92
+    ? "is-hot"
+    : budget.triggerProgressRatio >= 0.75
+      ? "is-warn"
+      : "";
+  const mb = budget.memoryBreakdown;
+  const memDetail = `State ${formatTokenCount(mb.stateCard)} · Master ${formatTokenCount(mb.masterSummary)} · Recent ${formatTokenCount(mb.recentBlocks)} · Recalled ${formatTokenCount(mb.retrievedBlocks)}`;
+
+  strip.innerHTML = `
+    <div class="memory-budget-pills">
+      <span class="memory-budget-pill" title="System prompt, persona, bot card, and active lore">O: <strong>${formatTokenCount(budget.overheadTokens)}</strong></span>
+      <span class="memory-budget-pill" title="${escapeHtml(memDetail)}">S: <strong>${formatTokenCount(budget.memoryTokens)}</strong></span>
+      <span class="memory-budget-pill" title="Active verbatim chat messages">L+B: <strong>${formatTokenCount(budget.activeMessagesTokens)}</strong> (${budget.activeMessageCount})</span>
+      <span class="memory-budget-pill" title="Reserved for model reply">Reserve: <strong>${formatTokenCount(budget.outputReserveTokens)}</strong></span>
+      <span class="memory-budget-pill">Total: <strong>~${formatTokenCount(budget.totalTokens)}</strong> / ${formatTokenCount(budget.triggerTokens)} trigger</span>
+    </div>
+    <div class="memory-meter-bar"><div class="memory-meter-fill ${fillClass}" style="width:${pct}%"></div></div>
+  `;
+}
+
+function renderMemoryBlocksTab(chat, budget) {
+  const blocks = chat.summaryBlocks || [];
+  const config = budget.config;
+  const splitIdx = Math.max(0, blocks.length - config.recentSummaryCount);
+  const statuses = budget.selection?.blockStatuses || new Map();
+
+  const manualCanSummarize = budget.activeMessageCount >= config.keepRecentMessages + MIN_CHUNK_MESSAGES;
+  const forceBtn = $("btn-force-summarize");
+  forceBtn.disabled = !manualCanSummarize || state.isSummarizing;
+  forceBtn.title = manualCanSummarize
+    ? "Summarize oldest active messages while keeping your latest verbatim window"
+    : `Need at least ${config.keepRecentMessages + MIN_CHUNK_MESSAGES} active messages (keeps L=${config.keepRecentMessages})`;
+
+  document.querySelectorAll("#memory-block-filters .filter-chip").forEach((chip) => {
+    chip.classList.toggle("active", chip.dataset.memFilter === state.memoryBlockFilter);
+  });
+
+  const container = $("memory-blocks-list");
+  container.innerHTML = "";
+
+  if (blocks.length === 0) {
+    container.innerHTML = `<div class="hint" style="padding:10px 2px;">No summary blocks yet. Compression triggers automatically around ~${formatTokenCount(budget.triggerTokens)} tokens (keeping ${config.keepRecentMessages}+ verbatim messages).</div>`;
+    return;
+  }
+
+  let shownCount = 0;
+
+  blocks.forEach((block, idx) => {
+    const statusKey = block.id || `idx_${idx}`;
+    const st = statuses.get(statusKey) || { role: idx >= splitIdx ? "recent" : "archived", score: 0, matchedTerms: [] };
+    const isInPrompt = st.role === "recent" || st.role === "recalled" || st.role === "pinned";
+
+    if (state.memoryBlockFilter === "in-prompt" && !isInPrompt) return;
+    if (state.memoryBlockFilter === "archived" && isInPrompt) return;
+    shownCount++;
+
+    const card = document.createElement("div");
+    card.className = `memory-block-card ${st.role === "muted" ? "is-muted" : ""}`;
+
+    const header = document.createElement("div");
+    header.className = "memory-block-header";
+
+    const titleWrap = document.createElement("div");
+    titleWrap.className = "memory-block-title-wrap";
+
+    let badgeText = "Archived";
+    if (st.role === "recent") badgeText = "Recent";
+    else if (st.role === "recalled") {
+      badgeText = st.matchedTerms?.length
+        ? `Recalled · ${st.matchedTerms.slice(0, 2).join(", ")}`
+        : "Recalled";
+    } else if (st.role === "pinned") badgeText = "Pinned";
+    else if (st.role === "muted") badgeText = "Muted";
+
+    const tokEst = estimateTokens(block.content);
+    titleWrap.innerHTML = `
+      <span>#${idx + 1}${block.rangeLabel ? ` · ${escapeHtml(block.rangeLabel)}` : ""} · ~${tokEst} tok</span>
+      <span class="lore-status-tag st-${st.role}">${escapeHtml(badgeText)}</span>
+    `;
+
+    const actions = document.createElement("div");
+    actions.className = "memory-block-actions";
+
+    if (idx < splitIdx) {
+      const pinBtn = document.createElement("button");
+      pinBtn.type = "button";
+      pinBtn.className = "msg-btn";
+      pinBtn.textContent = block.pinned ? "Unpin" : "Pin";
+      pinBtn.title = block.pinned ? "Return to automatic retrieval" : "Always inject this older block";
+      pinBtn.onclick = async () => {
+        flushMemoryBlockInputs(chat);
+        block.pinned = !block.pinned;
+        if (block.pinned) block.muted = false;
+        await saveChat(chat);
+        renderMemoryModal();
+        renderMemoryStatus();
+      };
+      actions.appendChild(pinBtn);
+    }
+
+    const muteBtn = document.createElement("button");
+    muteBtn.type = "button";
+    muteBtn.className = "msg-btn";
+    muteBtn.textContent = block.muted ? "Unmute" : "Mute";
+    muteBtn.title = block.muted ? "Allow this block back into prompts" : "Exclude this block from prompts";
+    muteBtn.onclick = async () => {
+      flushMemoryBlockInputs(chat);
+      block.muted = !block.muted;
+      if (block.muted) block.pinned = false;
+      await saveChat(chat);
+      renderMemoryModal();
+      renderMemoryStatus();
+    };
+    actions.appendChild(muteBtn);
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "msg-btn";
+    delBtn.textContent = "Delete";
+    delBtn.onclick = async () => {
+      if (!confirm(`Delete Memory Block #${idx + 1}?`)) return;
+      flushMemoryBlockInputs(chat);
+      chat.summaryBlocks.splice(idx, 1);
+      if (chat.masterSummary && Number.isFinite(chat.masterSummary.coveredBlockCount)) {
+        if (idx < chat.masterSummary.coveredBlockCount) {
+          chat.masterSummary.coveredBlockCount = Math.max(0, chat.masterSummary.coveredBlockCount - 1);
+          if (chat.masterSummary.coveredBlockCount === 0) {
+            chat.masterSummary = null;
+          }
+        }
+      }
+      await saveChat(chat);
+      renderMemoryModal();
+      renderMemoryStatus();
+      renderChatFeed();
+    };
+    actions.appendChild(delBtn);
+
+    header.append(titleWrap, actions);
+
+    const ta = document.createElement("textarea");
+    ta.rows = 4;
+    ta.dataset.blockIndex = String(idx);
+    ta.value = block.content || "";
+
+    const kwInput = document.createElement("input");
+    kwInput.type = "text";
+    kwInput.className = "memory-block-keywords";
+    kwInput.dataset.kwIndex = String(idx);
+    kwInput.placeholder = "Retrieval keywords (comma-separated)...";
+    kwInput.value = (block.keywords || []).join(", ");
+
+    card.append(header, ta, kwInput);
+    container.appendChild(card);
+  });
+
+  if (shownCount === 0) {
+    container.innerHTML = `<div class="hint" style="padding:10px 2px;">No blocks match this filter.</div>`;
+  }
+}
+
+function renderMemoryStateAndMasterTab(chat, budget) {
+  const sc = chat.stateCard;
+  const ms = chat.masterSummary;
+  const olderCount = budget.selection?.olderCount || 0;
+
+  $("state-card-meta").textContent = sc?.content?.trim()
+    ? `~${estimateTokens(sc.content)} tok · tracked through msg ${sc.endCount || "?"}${sc.locked ? " · Locked" : ""}`
+    : "Not generated yet — auto-creates on compression or click Refresh State";
+  $("state-card-locked").checked = Boolean(sc?.locked);
+  $("memory-state-card-input").value = sc?.content || "";
+
+  $("master-summary-meta").textContent = ms?.content?.trim()
+    ? `Covers ${ms.coveredBlockCount || 0} older block${ms.coveredBlockCount === 1 ? "" : "s"} · ~${estimateTokens(ms.content)} tok`
+    : olderCount > 0
+      ? `${olderCount} older block${olderCount === 1 ? "" : "s"} ready — click Rebuild Master`
+      : `Starts once archive exceeds ${budget.config.recentSummaryCount} recent blocks`;
+  $("memory-master-summary-input").value = ms?.content || "";
+  $("btn-rebuild-master").disabled = olderCount === 0 || state.isSummarizing;
+}
+
+function populateMemoryBudgetInputs(config) {
+  state.pendingChunkMaxTokens = config.chunkMaxTokens;
+  $("memory-preset-select").value = config.preset || "custom";
+  $("mem-cfg-ceiling").value = String(config.safeContextTokens);
+  $("mem-cfg-trigger").value = String(Math.round(config.triggerRatio * 100));
+  $("mem-cfg-target").value = String(Math.round(config.targetRatio * 100));
+  $("mem-cfg-keep-recent").value = String(config.keepRecentMessages);
+  $("mem-cfg-recent-blocks").value = String(config.recentSummaryCount);
+  $("mem-cfg-retrieved-blocks").value = String(config.retrievedSummaryCount);
+  $("mem-cfg-chunk-msgs").value = String(config.chunkMaxMessages);
+  $("mem-cfg-master-enabled").checked = Boolean(config.masterSummaryEnabled);
+  $("mem-cfg-state-enabled").checked = Boolean(config.stateCardEnabled);
+  renderMemoryBudgetPreview();
+}
+
+function getMemoryConfigFromInputs() {
+  return normalizeMemoryConfig({
+    preset: $("memory-preset-select").value,
+    safeContextTokens: Number($("mem-cfg-ceiling").value),
+    triggerRatio: Number($("mem-cfg-trigger").value) / 100,
+    targetRatio: Number($("mem-cfg-target").value) / 100,
+    keepRecentMessages: Number($("mem-cfg-keep-recent").value),
+    recentSummaryCount: Number($("mem-cfg-recent-blocks").value),
+    retrievedSummaryCount: Number($("mem-cfg-retrieved-blocks").value),
+    chunkMaxMessages: Number($("mem-cfg-chunk-msgs").value),
+    chunkMaxTokens: state.pendingChunkMaxTokens,
+    masterSummaryEnabled: $("mem-cfg-master-enabled").checked,
+    stateCardEnabled: $("mem-cfg-state-enabled").checked,
+  });
+}
+
+function renderMemoryBudgetPreview() {
+  const previewEl = $("mem-cfg-preview");
+  if (!previewEl) return;
+  const cfg = getMemoryConfigFromInputs();
+  const trig = Math.floor(cfg.safeContextTokens * cfg.triggerRatio);
+  const targ = Math.floor(cfg.safeContextTokens * cfg.targetRatio);
+  const maxShown = cfg.recentSummaryCount + cfg.retrievedSummaryCount;
+  previewEl.innerHTML =
+    `Triggers at <strong>~${formatTokenCount(trig)}</strong> tokens (${Math.round(cfg.triggerRatio * 100)}%) and trims down to ` +
+    `<strong>~${formatTokenCount(targ)}</strong> (${Math.round(cfg.targetRatio * 100)}%), preserving at least ` +
+    `<strong>${cfg.keepRecentMessages}</strong> latest verbatim messages.<br>` +
+    `Unlimited archive in storage; up to <strong>${maxShown}</strong> blocks in context ` +
+    `(${cfg.recentSummaryCount} recent + up to ${cfg.retrievedSummaryCount} recalled) ` +
+    `· Master: <strong>${cfg.masterSummaryEnabled ? "ON" : "OFF"}</strong> · State Card: <strong>${cfg.stateCardEnabled ? "ON" : "OFF"}</strong>.`;
+}
+
 function openMemoryModal() {
-const chat = getActiveChat();
-if (!chat) return;
-if (!Array.isArray(chat.summaryBlocks)) chat.summaryBlocks = [];
-chat.archivedCount = getSafeArchivedCount(chat);
+  const chat = getActiveChat();
+  if (!chat) return;
+  if (!Array.isArray(chat.summaryBlocks)) chat.summaryBlocks = [];
+  chat.archivedCount = getSafeArchivedCount(chat);
 
-renderMemoryModalList();
-$("modal-memory").classList.remove("hidden");
+  const cfg = normalizeMemoryConfig(state.settings?.memoryConfig);
+  populateMemoryBudgetInputs(cfg);
+  renderMemoryModal();
+  applyMemoryModalTab(state.memoryModalTab || "blocks");
+  $("modal-memory").classList.remove("hidden");
 }
 
-function renderMemoryModalList() {
-const chat = getActiveChat();
-if (!chat) return;
+function renderMemoryModal() {
+  const chat = getActiveChat();
+  if (!chat) return;
 
-const blocks = chat.summaryBlocks || [];
-const activeCount = getActiveHistorySlice(chat).length;
-$("modal-memory-meta").textContent =
- `${blocks.length} / ${MAX_SUMMARY_BLOCKS} blocks · ${chat.archivedCount} archived / ${activeCount} active messages`;
+  const budget = getLiveBudget(chat);
+  const totalBlocks = chat.summaryBlocks?.length || 0;
+  $("modal-memory-meta").textContent =
+    `${chat.archivedCount} archived / ${budget.activeMessageCount} active messages · ${totalBlocks} block${totalBlocks === 1 ? "" : "s"}`;
 
-$("btn-force-summarize").disabled = activeCount < SUMMARY_CHUNK_SIZE;
-
-const container = $("memory-blocks-list");
-container.innerHTML = "";
-
-if (blocks.length === 0) {
- container.innerHTML = `<div class="hint" style="padding:10px 2px;">No summary blocks yet. Compression triggers automatically at ${SUMMARY_TRIGGER_COUNT} active messages.</div>`;
- return;
-}
-
-blocks.forEach((block, idx) => {
- const card = document.createElement("div");
- card.className = "memory-block-card";
-
- const header = document.createElement("div");
- header.className = "memory-block-header";
- header.innerHTML = `<span>Block #${idx + 1}${block.rangeLabel ? ` · ${escapeHtml(block.rangeLabel)}` : ""}</span>`;
-
- const delBtn = document.createElement("button");
- delBtn.type = "button";
- delBtn.className = "msg-btn";
- delBtn.textContent = "Delete";
- delBtn.onclick = async () => {
-   if (!confirm(`Delete Memory Block #${idx + 1}?`)) return;
-   chat.summaryBlocks.splice(idx, 1);
-   await saveChat(chat);
-   renderMemoryModalList();
-   renderMemoryStatus();
-   renderChatFeed();
- };
- header.appendChild(delBtn);
-
- const ta = document.createElement("textarea");
- ta.rows = 4;
- ta.dataset.blockIndex = String(idx);
- ta.value = block.content;
-
- card.append(header, ta);
- container.appendChild(card);
-});
+  renderMemoryBudgetStrip(budget);
+  renderMemoryBlocksTab(chat, budget);
+  renderMemoryStateAndMasterTab(chat, budget);
 }
 
 function bindPhase4Events() {
-$("btn-open-memory").onclick = openMemoryModal;
+  $("btn-open-memory").onclick = openMemoryModal;
 
-$("btn-save-memory-blocks").onclick = async () => {
- const chat = getActiveChat();
- if (!chat) return;
- document.querySelectorAll("#memory-blocks-list textarea").forEach((ta) => {
-   const idx = Number(ta.dataset.blockIndex);
-   if (chat.summaryBlocks[idx]) {
-     chat.summaryBlocks[idx].content = ta.value.trim();
-   }
- });
- await saveChat(chat);
- $("modal-memory").classList.add("hidden");
- renderMemoryStatus();
- showToast("Memory blocks saved");
-};
+  document.querySelectorAll(".mem-tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => applyMemoryModalTab(btn.dataset.memTab));
+  });
 
-$("btn-force-summarize").onclick = async () => {
+  document.querySelectorAll("#memory-block-filters .filter-chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      const chat = getActiveChat();
+      if (chat) flushMemoryBlockInputs(chat);
+      state.memoryBlockFilter = chip.dataset.memFilter;
+      renderMemoryModal();
+    });
+  });
+
+  $("memory-preset-select").addEventListener("change", (e) => {
+    const key = e.target.value;
+    if (Object.prototype.hasOwnProperty.call(MEMORY_PRESETS, key)) {
+      populateMemoryBudgetInputs(normalizeMemoryConfig({ preset: key }));
+    } else {
+      renderMemoryBudgetPreview();
+    }
+  });
+
+  [
+    "mem-cfg-ceiling",
+    "mem-cfg-trigger",
+    "mem-cfg-target",
+    "mem-cfg-keep-recent",
+    "mem-cfg-recent-blocks",
+    "mem-cfg-retrieved-blocks",
+    "mem-cfg-chunk-msgs",
+    "mem-cfg-master-enabled",
+    "mem-cfg-state-enabled",
+  ].forEach((id) => {
+    const el = $(id);
+    if (!el) return;
+    el.addEventListener("input", () => {
+      $("memory-preset-select").value = "custom";
+      renderMemoryBudgetPreview();
+    });
+    el.addEventListener("change", () => {
+      $("memory-preset-select").value = "custom";
+      renderMemoryBudgetPreview();
+    });
+  });
+
+  $("btn-save-memory-blocks").onclick = async () => {
+    const chat = getActiveChat();
+    if (!chat) return;
+
+    flushMemoryBlockInputs(chat);
+
+    const stateText = $("memory-state-card-input").value.trim();
+    const stateLocked = $("state-card-locked").checked;
+    if (stateText) {
+      chat.stateCard = {
+        content: stateText,
+        endCount: chat.stateCard?.endCount || chat.messages.length,
+        locked: stateLocked,
+        updatedAt: Date.now(),
+      };
+    } else {
+      chat.stateCard = null;
+    }
+
+    const masterText = $("memory-master-summary-input").value.trim();
+    if (masterText) {
+      chat.masterSummary = {
+        content: masterText,
+        coveredBlockCount: chat.masterSummary?.coveredBlockCount || 0,
+        coveredEndCount: chat.masterSummary?.coveredEndCount || getSafeArchivedCount(chat),
+        updatedAt: Date.now(),
+      };
+    } else {
+      chat.masterSummary = null;
+    }
+
+    const newMemoryConfig = getMemoryConfigFromInputs();
+    state.settings = await saveSettings({
+      ...state.settings,
+      memoryConfig: newMemoryConfig,
+    });
+
+    await saveChat(chat);
+    $("modal-memory").classList.add("hidden");
+    renderMemoryStatus();
+    renderChatFeed();
+    showToast("Memory settings & blocks saved");
+  };
+
+  $("btn-force-summarize").onclick = async () => {
     const bot = getActiveBot();
     const chat = getActiveChat();
     const persona = getActivePersona();
     if (!bot || !chat || state.isSummarizing) return;
 
+    flushMemoryBlockInputs(chat);
     const btn = $("btn-force-summarize");
     btn.disabled = true;
     btn.textContent = "Summarizing...";
     state.isSummarizing = true;
 
     try {
-      const didRun = await processRollingMemory({
+      const budget = analyzePromptBudget({
+        bot,
+        chat,
+        persona,
+        memoryConfig: state.settings?.memoryConfig,
+      });
+      const result = await processRollingMemory({
         chat,
         bot,
         persona,
         settings: state.settings,
+        overheadTokens: budget.overheadTokens,
+        evaluatedLore: budget.evaluatedLore,
         onStatus: (msg) => showToast(msg),
         forceOneChunk: true,
       });
-      if (!didRun) {
-        showToast(`Need at least ${SUMMARY_CHUNK_SIZE} active messages`);
+      if (!result.compressed) {
+        showToast(`Need at least ${budget.config.keepRecentMessages + MIN_CHUNK_MESSAGES} active messages`);
       } else {
         await saveChat(chat);
         renderMemoryStatus();
         renderChatFeed();
-        showToast("Summarized oldest 30 messages");
+        showToast(`Memory updated (+${result.blocksAdded} block${result.blocksAdded === 1 ? "" : "s"})`);
+      }
+      if (result.warnings?.length) {
+        showToast(result.warnings[0]);
       }
     } catch (err) {
       showToast(err.message || "Summarization failed");
     } finally {
       state.isSummarizing = false;
-      btn.textContent = "Summarize Oldest 30 Now";
-      renderMemoryModalList();
+      btn.textContent = "Summarize Now";
+      renderMemoryModal();
     }
   };
 
-$("btn-gist-push").onclick = async () => {
- const token = $("setting-gist-token").value.trim();
- const gistId = $("setting-gist-id").value.trim();
- if (!token) {
-   showToast("Enter a GitHub Token (with 'gist' scope) first");
-   return;
- }
+  $("btn-refresh-state-card").onclick = async () => {
+    const bot = getActiveBot();
+    const chat = getActiveChat();
+    const persona = getActivePersona();
+    if (!bot || !chat || state.isSummarizing) return;
 
- const lastReminder = formatLastSyncText(state.settings);
- const warningMsg = gistId
-   ? `PUSH TO CLOUD?\n\nThis will OVERWRITE your GitHub Gist cloud backup with THIS device's current data.\n\n${lastReminder}\n\nProceed with Push?`
-   : `PUSH TO CLOUD?\n\nThis will create a new private GitHub Gist backup from THIS device's current data.\n\n${lastReminder}\n\nProceed with Push?`;
- if (!confirm(warningMsg)) return;
+    const btn = $("btn-refresh-state-card");
+    btn.disabled = true;
+    btn.textContent = "Refreshing...";
+    state.isSummarizing = true;
 
- const btn = $("btn-gist-push");
- btn.disabled = true;
- btn.textContent = "Pushing...";
- try {
-   const savedId = await pushToGist(token, gistId);
-   $("setting-gist-id").value = savedId;
-   state.settings = await saveSettings({
-     ...state.settings,
-     gistToken: token,
-     gistId: savedId,
-     lastSyncAction: "push",
-     lastSyncAt: Date.now(),
-   });
-   renderSyncStatus();
-   showToast("Pushed backup to private GitHub Gist");
- } catch (err) {
-   showToast(err.message);
- } finally {
-   btn.disabled = false;
-   btn.textContent = "↑ Push to Cloud";
- }
-};
+    try {
+      const res = await refreshStateCard({
+        chat,
+        bot,
+        persona,
+        settings: state.settings,
+        onStatus: (msg) => showToast(msg),
+      });
+      if (res.updated) {
+        await saveChat(chat);
+        renderMemoryStatus();
+        showToast("Pinned State Card refreshed");
+      } else if (res.reason) {
+        showToast(res.reason);
+      }
+    } catch (err) {
+      showToast(err.message || "State Card refresh failed");
+    } finally {
+      state.isSummarizing = false;
+      btn.disabled = false;
+      btn.textContent = "Refresh State";
+      renderMemoryModal();
+    }
+  };
 
-$("btn-gist-pull").onclick = async () => {
- const token = $("setting-gist-token").value.trim();
- const gistId = $("setting-gist-id").value.trim();
- if (!token || !gistId) {
-   showToast("Both GitHub Token and Gist ID are required to pull");
-   return;
- }
+  $("btn-rebuild-master").onclick = async () => {
+    const bot = getActiveBot();
+    const chat = getActiveChat();
+    const persona = getActivePersona();
+    if (!bot || !chat || state.isSummarizing) return;
 
- const lastReminder = formatLastSyncText(state.settings);
- const warningMsg =
-   `PULL FROM CLOUD?\n\nThis will OVERWRITE this device's local bots, chats, personas, and settings with your GitHub Gist backup. Any unsynced changes on this device may be lost.\n\n${lastReminder}\n\nProceed with Pull?`;
- if (!confirm(warningMsg)) return;
+    const btn = $("btn-rebuild-master");
+    btn.disabled = true;
+    btn.textContent = "Rebuilding...";
+    state.isSummarizing = true;
 
- const btn = $("btn-gist-pull");
- btn.disabled = true;
- btn.textContent = "Pulling...";
- try {
-   await pullFromGist(token, gistId);
-   state.settings = await saveSettings({
-     ...(await getSettings()),
-     gistToken: token,
-     gistId,
-     lastSyncAction: "pull",
-     lastSyncAt: Date.now(),
-   });
-   renderSyncStatus();
-   state.bots = await getAllBots();
-   state.personas = await getAllPersonas();
-   if (state.bots.length > 0) {
-     await selectBot(state.bots[0].id);
-   } else {
-     renderAll();
-   }
-   $("modal-settings").classList.add("hidden");
-   showToast("Pulled backup from GitHub Gist");
- } catch (err) {
-   showToast(err.message);
- } finally {
-   btn.disabled = false;
-   btn.textContent = "↓ Pull from Cloud";
- }
-};
+    try {
+      const res = await rebuildMasterSummary({
+        chat,
+        bot,
+        persona,
+        settings: state.settings,
+        onStatus: (msg) => showToast(msg),
+      });
+      if (res.updated) {
+        await saveChat(chat);
+        renderMemoryStatus();
+        showToast("Master Story Synopsis rebuilt");
+      } else if (res.reason) {
+        await saveChat(chat);
+        showToast(res.reason);
+      }
+    } catch (err) {
+      showToast(err.message || "Master Synopsis rebuild failed");
+    } finally {
+      state.isSummarizing = false;
+      btn.textContent = "Rebuild Master";
+      renderMemoryModal();
+    }
+  };
+
+  $("btn-gist-push").onclick = async () => {
+    const token = $("setting-gist-token").value.trim();
+    const gistId = $("setting-gist-id").value.trim();
+    if (!token) {
+      showToast("Enter a GitHub Token (with 'gist' scope) first");
+      return;
+    }
+
+    const lastReminder = formatLastSyncText(state.settings);
+    const warningMsg = gistId
+      ? `PUSH TO CLOUD?\n\nThis will OVERWRITE your GitHub Gist cloud backup with THIS device's current data.\n\n${lastReminder}\n\nProceed with Push?`
+      : `PUSH TO CLOUD?\n\nThis will create a new private GitHub Gist backup from THIS device's current data.\n\n${lastReminder}\n\nProceed with Push?`;
+    if (!confirm(warningMsg)) return;
+
+    const btn = $("btn-gist-push");
+    btn.disabled = true;
+    btn.textContent = "Pushing...";
+    try {
+      const savedId = await pushToGist(token, gistId);
+      $("setting-gist-id").value = savedId;
+      state.settings = await saveSettings({
+        ...state.settings,
+        gistToken: token,
+        gistId: savedId,
+        lastSyncAction: "push",
+        lastSyncAt: Date.now(),
+      });
+      renderSyncStatus();
+      showToast("Pushed backup to private GitHub Gist");
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "↑ Push to Cloud";
+    }
+  };
+
+  $("btn-gist-pull").onclick = async () => {
+    const token = $("setting-gist-token").value.trim();
+    const gistId = $("setting-gist-id").value.trim();
+    if (!token || !gistId) {
+      showToast("Both GitHub Token and Gist ID are required to pull");
+      return;
+    }
+
+    const lastReminder = formatLastSyncText(state.settings);
+    const warningMsg =
+      `PULL FROM CLOUD?\n\nThis will OVERWRITE this device's local bots, chats, personas, and settings with your GitHub Gist backup. Any unsynced changes on this device may be lost.\n\n${lastReminder}\n\nProceed with Pull?`;
+    if (!confirm(warningMsg)) return;
+
+    const btn = $("btn-gist-pull");
+    btn.disabled = true;
+    btn.textContent = "Pulling...";
+    try {
+      await pullFromGist(token, gistId);
+      state.settings = await saveSettings({
+        ...(await getSettings()),
+        gistToken: token,
+        gistId,
+        lastSyncAction: "pull",
+        lastSyncAt: Date.now(),
+      });
+      renderSyncStatus();
+      state.bots = await getAllBots();
+      state.personas = await getAllPersonas();
+      if (state.bots.length > 0) {
+        await selectBot(state.bots[0].id);
+      } else {
+        renderAll();
+      }
+      $("modal-settings").classList.add("hidden");
+      showToast("Pulled backup from GitHub Gist");
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "↓ Pull from Cloud";
+    }
+  };
 }
 
 init();

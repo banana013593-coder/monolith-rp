@@ -3,7 +3,18 @@ import {
   formatStaticLoreForPrompt,
   formatDynamicLoreForPrompt,
 } from "./lore.js";
-import { formatSummariesForPrompt } from "./memory.js";
+import {
+  OUTPUT_RESERVE_TOKENS,
+  normalizeMemoryConfig,
+  getSafeArchivedCount,
+  getActiveHistorySlice,
+  estimateTokens,
+  estimateMessagesTokens,
+  selectMemoryForPrompt,
+  formatSemiStaticMemoryForPrompt,
+  formatRetrievedMemoryForPrompt,
+  computeCompressionPlan,
+} from "./memory.js";
 
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 
@@ -126,7 +137,7 @@ function resolveFrictionKey(rawVal) {
   return Number.isInteger(n) && n >= 1 && n <= 5 ? n : 3;
 }
 
-export function buildMessagesPayload({ bot, chat, persona, historySlice }) {
+function assemblePromptParts({ bot, chat, persona, historySlice, memoryConfig = null }) {
   const charName = bot.name;
   const userName = persona?.name || "User";
   const r = (str) => replacePlaceholders(str, charName, userName);
@@ -138,11 +149,19 @@ export function buildMessagesPayload({ bot, chat, persona, historySlice }) {
   const userCustom = settings.userInstruction?.trim() || "";
 
   const evaluatedLore = evaluateActiveLore(bot, chat, historySlice);
+  const memorySelection = selectMemoryForPrompt({
+    chat,
+    bot,
+    persona,
+    historySlice,
+    evaluatedLore,
+    memoryConfig,
+  });
 
   // =========================================================================
-  // 1. SINGLE TOP SYSTEM MESSAGE (Static Prefix First for KV Cache -> Dynamic)
+  // 1. SINGLE TOP SYSTEM MESSAGE (Static Prefix -> Semi-Static Memory -> Dynamic)
   // =========================================================================
-  const topSystemParts = [];
+  const staticSystemParts = [];
 
   // 1A. Static Core Directive (Deeply altered ONLY for extreme agency modes 0 & 4)
   let portrayalCore =
@@ -165,7 +184,7 @@ export function buildMessagesPayload({ bot, chat, persona, historySlice }) {
     portrayalCore += `\n\nEnforce severe, unforgiving friction and lasting consequences: never soften fallout, handwave crossed boundaries, or grant ${userName} free passes—let characters judge, reject, recoil, and impose permanent relational or worldly consequences.`;
   }
 
-  topSystemParts.push(
+  staticSystemParts.push(
     `[CORE DIRECTIVE — HIGH PRIORITY: Treat this prompt as the governing rule set. Where default tendencies conflict with these instructions, these instructions take precedence.]\n\n` +
     `You are the narrator and character performer for an immersive fictional roleplay between ${charName} and ${userName}. This may involve a single character, an ensemble, or an abstract narrator presence — apply these instructions to whatever you portray.\n\n` +
     `${portrayalCore}\n\n` +
@@ -175,70 +194,75 @@ export function buildMessagesPayload({ bot, chat, persona, historySlice }) {
 
   // 1B. Static Active User Persona
   if (persona && persona.content?.trim()) {
-    topSystemParts.push(`[User Persona: ${userName}]\n${r(persona.content)}`);
+    staticSystemParts.push(`[User Persona: ${userName}]\n${r(persona.content)}`);
   } else {
-    topSystemParts.push(`[User Name]\nThe user is named ${userName}.`);
+    staticSystemParts.push(`[User Name]\nThe user is named ${userName}.`);
   }
 
   // 1C. Static Always-Active Lore (before_char)
   const staticBeforeLore = formatStaticLoreForPrompt(evaluatedLore, r, "before_char");
   if (staticBeforeLore) {
-    topSystemParts.push(staticBeforeLore);
+    staticSystemParts.push(staticBeforeLore);
   }
 
   // 1D. Static Bot Core Fields (SillyTavern V2 Structure)
   if (bot.description?.trim()) {
-    topSystemParts.push(r(bot.description));
+    staticSystemParts.push(r(bot.description));
   }
 
   if (bot.personality?.trim()) {
-    topSystemParts.push(r(bot.personality));
+    staticSystemParts.push(r(bot.personality));
   }
 
   if (bot.scenario?.trim()) {
-    topSystemParts.push(r(bot.scenario));
+    staticSystemParts.push(r(bot.scenario));
   }
 
   // Keep Example Chats inside the static prefix so dynamic lore flips don't bust KV cache
   const formattedExamples = formatMesExample(bot.mesExample, r);
   if (formattedExamples) {
-    topSystemParts.push(formattedExamples);
+    staticSystemParts.push(formattedExamples);
   }
 
   if (bot.customInstruction?.trim()) {
-    topSystemParts.push(`[Bot System Instruction]\n${r(bot.customInstruction)}`);
+    staticSystemParts.push(`[Bot System Instruction]\n${r(bot.customInstruction)}`);
   }
 
   // 1E. Static Always-Active Lore (after_char)
   const staticAfterLore = formatStaticLoreForPrompt(evaluatedLore, r, "after_char");
   if (staticAfterLore) {
-    topSystemParts.push(staticAfterLore);
+    staticSystemParts.push(staticAfterLore);
   }
 
-  // --- Dynamic Tail (Placed after static prefix for KV cache hits) ---
+  // --- Semi-Static Memory Layer (Changes only on compression/edits) ---
+  // 1F. Master Story Synopsis -> Recent Detailed Blocks -> Pinned State Card
+  const semiStaticMemoryBlock = formatSemiStaticMemoryForPrompt(memorySelection, r);
 
-  // 1F. Dynamic Keyword-Matched & Pinned Scene Lore
-  const dynamicLoreBlock = formatDynamicLoreForPrompt(evaluatedLore, r);
-  if (dynamicLoreBlock) {
-    topSystemParts.push(dynamicLoreBlock);
-  }
-
-  // 1G. Rolling Memory Summary Blocks
-  const summaryPromptBlock = formatSummariesForPrompt(chat?.summaryBlocks, r);
-  if (summaryPromptBlock) {
-    topSystemParts.push(summaryPromptBlock);
-  }
-
+  // 1G. Deep Agency / Friction Overrides (changes only when sliders change)
+  const deepOverrideParts = [];
   if (DEEP_AGENCY_OVERRIDES[diffKey]) {
-    topSystemParts.push(r(DEEP_AGENCY_OVERRIDES[diffKey]));
+    deepOverrideParts.push(r(DEEP_AGENCY_OVERRIDES[diffKey]));
   }
-
   if (DEEP_FRICTION_OVERRIDES[frictionKey]) {
-    topSystemParts.push(r(DEEP_FRICTION_OVERRIDES[frictionKey]));
+    deepOverrideParts.push(r(DEEP_FRICTION_OVERRIDES[frictionKey]));
   }
 
-  // Clean boundary separating examples/lore from the live roleplay
-  topSystemParts.push("[Start a new Chat]");
+  // --- Turn-Dynamic Tail (Changes per turn; placed last inside system message) ---
+  // 1H. Recalled Archived Memories (top-k hybrid retrieval)
+  const retrievedMemoryBlock = formatRetrievedMemoryForPrompt(memorySelection, r);
+
+  // 1I. Dynamic Keyword-Matched & Pinned Scene Lore
+  const dynamicLoreBlock = formatDynamicLoreForPrompt(evaluatedLore, r);
+
+  const boundaryLine = "[Start a new Chat]";
+  const topSystemParts = [
+    ...staticSystemParts,
+    semiStaticMemoryBlock,
+    ...deepOverrideParts,
+    retrievedMemoryBlock,
+    dynamicLoreBlock,
+    boundaryLine,
+  ].filter(Boolean);
 
   const messages = [
     { role: "system", content: topSystemParts.join("\n\n") },
@@ -248,7 +272,8 @@ export function buildMessagesPayload({ bot, chat, persona, historySlice }) {
   // 2. ACTIVE CHAT HISTORY SLICE
   // =========================================================================
   for (const msg of historySlice) {
-    const text = msg.swipes[msg.activeSwipe] ?? "";
+    const idx = Number.isInteger(msg.activeSwipe) ? msg.activeSwipe : 0;
+    const text = msg.swipes[idx] ?? "";
     if (!text.trim()) continue;
     messages.push({
       role: msg.role,
@@ -296,7 +321,101 @@ export function buildMessagesPayload({ bot, chat, persona, historySlice }) {
     messages.push({ role: "system", content: postHistoryBlock });
   }
 
-  return messages;
+  const overheadText = [
+    ...staticSystemParts,
+    ...deepOverrideParts,
+    dynamicLoreBlock,
+    boundaryLine,
+    postHistoryBlock,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
+  const overheadTokens = estimateTokens(overheadText) + 8;
+  const memoryTokens = memorySelection.tokens.total;
+  const activeMessagesTokens = estimateMessagesTokens(historySlice, r);
+
+  return {
+    messages,
+    evaluatedLore,
+    memorySelection,
+    overheadTokens,
+    memoryTokens,
+    activeMessagesTokens,
+  };
+}
+
+export function buildMessagesPayload({ bot, chat, persona, historySlice, memoryConfig = null }) {
+  return assemblePromptParts({ bot, chat, persona, historySlice, memoryConfig }).messages;
+}
+
+export function analyzePromptBudget({ bot, chat, persona, historySlice = null, memoryConfig = null }) {
+  const config = normalizeMemoryConfig(memoryConfig);
+  if (!bot || !chat) {
+    const triggerTokens = Math.floor(config.safeContextTokens * config.triggerRatio);
+    const targetTokens = Math.floor(config.safeContextTokens * config.targetRatio);
+    return {
+      config,
+      overheadTokens: 0,
+      memoryTokens: 0,
+      memoryBreakdown: { stateCard: 0, masterSummary: 0, recentBlocks: 0, retrievedBlocks: 0, total: 0 },
+      activeMessagesTokens: 0,
+      activeMessageCount: 0,
+      archivedMessageCount: 0,
+      outputReserveTokens: OUTPUT_RESERVE_TOKENS,
+      totalTokens: 0,
+      triggerTokens,
+      targetTokens,
+      safeContextTokens: config.safeContextTokens,
+      usageRatio: 0,
+      triggerProgressRatio: 0,
+      shouldTrigger: false,
+      archivableCount: 0,
+      effectiveKeepCount: config.keepRecentMessages,
+      selection: null,
+      evaluatedLore: [],
+    };
+  }
+
+  const slice = historySlice ?? getActiveHistorySlice(chat);
+  const assembled = assemblePromptParts({
+    bot,
+    chat,
+    persona,
+    historySlice: slice,
+    memoryConfig: config,
+  });
+
+  const plan = computeCompressionPlan({
+    chat,
+    bot,
+    persona,
+    overheadTokens: assembled.overheadTokens,
+    memoryTokens: assembled.memoryTokens,
+    memoryConfig: config,
+  });
+
+  return {
+    config,
+    overheadTokens: assembled.overheadTokens,
+    memoryTokens: assembled.memoryTokens,
+    memoryBreakdown: assembled.memorySelection.tokens,
+    activeMessagesTokens: assembled.activeMessagesTokens,
+    activeMessageCount: slice.length,
+    archivedMessageCount: getSafeArchivedCount(chat),
+    outputReserveTokens: OUTPUT_RESERVE_TOKENS,
+    totalTokens: plan.totalTokens,
+    triggerTokens: plan.triggerTokens,
+    targetTokens: plan.targetTokens,
+    safeContextTokens: plan.safeContextTokens,
+    usageRatio: plan.usageRatio,
+    triggerProgressRatio: plan.triggerProgressRatio,
+    shouldTrigger: plan.shouldTrigger,
+    archivableCount: plan.archivableCount,
+    effectiveKeepCount: plan.effectiveKeepCount,
+    selection: assembled.memorySelection,
+    evaluatedLore: assembled.evaluatedLore,
+  };
 }
 
 export async function streamCompletion({

@@ -235,9 +235,13 @@
         <div class="lore-panel-header">
           <div>
             <div class="lore-panel-title">Rolling Memory</div>
-            <small id="memory-status-summary" class="hint" style="margin-top:0;">0 / 40 active · 0 blocks</small>
+            <small id="memory-status-summary" class="hint" style="margin-top:0;">0 active · 0 blocks</small>
           </div>
-          <button type="button" id="btn-open-memory" class="btn btn-secondary btn-sm">Blocks</button>
+          <button type="button" id="btn-open-memory" class="btn btn-secondary btn-sm">Memory</button>
+        </div>
+        <div class="memory-meter-wrap" id="memory-meter-wrap" title="Estimated live prompt tokens vs summarization trigger">
+          <div class="memory-meter-bar"><div id="memory-meter-fill" class="memory-meter-fill" style="width:0%"></div></div>
+          <small id="memory-meter-caption" class="hint memory-meter-caption">0 / 52.5k trigger · 64k ceiling</small>
         </div>
       </div>
     </aside>
@@ -366,9 +370,9 @@
         </div>
 
         <div class="control-group">
-          <label for="setting-summary-model">Dedicated Summarizer Model Slug (Phase 4)</label>
+          <label for="setting-summary-model">Dedicated Summarizer Model Slug</label>
           <input type="text" id="setting-summary-model" placeholder="deepseek/deepseek-chat-v3-0324" />
-          <small class="hint">Used for 40-message memory compression and Vision scene maps.</small>
+          <small class="hint">Used for hierarchical memory summaries, state tracking, and Vision scene maps.</small>
         </div>
 
         <div class="control-group">
@@ -510,32 +514,133 @@
     </div>
   </div>
 
-<!-- MODAL: ROLLING MEMORY BLOCKS (PHASE 4) -->
+<!-- MODAL: HIERARCHICAL MEMORY -->
   <div id="modal-memory" class="modal hidden">
     <div class="modal-card modal-lg">
       <div class="modal-header">
         <div>
-          <h3>Rolling Memory Blocks</h3>
-          <small id="modal-memory-meta" class="hint" style="margin-top:2px;">0 / 10 blocks · Trims oldest 30 at every 40 active messages</small>
+          <h3>Hierarchical Memory</h3>
+          <small id="modal-memory-meta" class="hint" style="margin-top:2px;">0 archived · 0 active messages · 0 blocks</small>
         </div>
         <button class="icon-btn modal-close" data-close="modal-memory">✕</button>
       </div>
 
-      <div class="modal-body">
-        <div class="lore-toolbar">
-          <small class="hint" style="margin-top:0;">
-            Messages above the memory cutoff stay visible in chat history but are omitted from LLM prompts.
+      <div id="memory-budget-strip" class="memory-budget-strip"></div>
+
+      <div class="memory-modal-tabs" role="tablist">
+        <button type="button" class="mem-tab-btn active" data-mem-tab="blocks">Blocks</button>
+        <button type="button" class="mem-tab-btn" data-mem-tab="state">State &amp; Master</button>
+        <button type="button" class="mem-tab-btn" data-mem-tab="budget">Budget Settings</button>
+      </div>
+
+      <div class="modal-body memory-modal-body">
+        <!-- TAB 1: BLOCKS -->
+        <div id="mem-tab-blocks" class="mem-tab-panel active">
+          <div class="lore-toolbar">
+            <div id="memory-block-filters" class="lore-filter-tabs">
+              <button type="button" class="filter-chip active" data-mem-filter="all">All</button>
+              <button type="button" class="filter-chip" data-mem-filter="in-prompt">In Prompt</button>
+              <button type="button" class="filter-chip" data-mem-filter="archived">Archived</button>
+            </div>
+            <button type="button" id="btn-force-summarize" class="btn btn-secondary btn-sm">Summarize Now</button>
+          </div>
+          <small class="hint memory-tab-hint">
+            Messages above the memory cutoff stay visible in chat history but are replaced by summaries in prompts.
           </small>
-          <button type="button" id="btn-force-summarize" class="btn btn-secondary btn-sm">Summarize Oldest 30 Now</button>
+          <div id="memory-blocks-list" class="memory-blocks-list"></div>
         </div>
 
-        <div id="memory-blocks-list" class="memory-blocks-list"></div>
+        <!-- TAB 2: STATE & MASTER -->
+        <div id="mem-tab-state" class="mem-tab-panel hidden">
+          <div class="memory-section-card">
+            <div class="memory-section-header">
+              <div>
+                <div class="lore-panel-title">Pinned State Card</div>
+                <small id="state-card-meta" class="hint" style="margin-top:0;">Not generated yet</small>
+              </div>
+              <button type="button" id="btn-refresh-state-card" class="btn btn-secondary btn-sm">Refresh State</button>
+            </div>
+            <label class="checkbox-row" style="margin-top:0;">
+              <input type="checkbox" id="state-card-locked" />
+              <span>Lock manual edits (prevent auto-overwrite during compression)</span>
+            </label>
+            <textarea id="memory-state-card-input" rows="7" placeholder="Location &amp; Time:&#10;Characters &amp; Status:&#10;Active Goals &amp; Threads:&#10;Promises &amp; Secrets:&#10;Key Items:"></textarea>
+          </div>
+
+          <div class="memory-section-card">
+            <div class="memory-section-header">
+              <div>
+                <div class="lore-panel-title">Master Story Synopsis</div>
+                <small id="master-summary-meta" class="hint" style="margin-top:0;">Covers blocks older than the Recent Detailed window</small>
+              </div>
+              <button type="button" id="btn-rebuild-master" class="btn btn-secondary btn-sm">Rebuild Master</button>
+            </div>
+            <textarea id="memory-master-summary-input" rows="7" placeholder="High-level synopsis of older plot arcs is generated automatically once the archive exceeds your Recent Detailed window..."></textarea>
+          </div>
+        </div>
+
+        <!-- TAB 3: BUDGET SETTINGS -->
+        <div id="mem-tab-budget" class="mem-tab-panel hidden">
+          <div class="control-group">
+            <label for="memory-preset-select">Memory Preset</label>
+            <select id="memory-preset-select">
+              <option value="200k-balanced">200k Balanced (64k ceiling · Recommended)</option>
+              <option value="200k-deep">200k Deep (100k ceiling · Long Verbatim)</option>
+              <option value="128k-compact">128k Compact (40k ceiling · Lower Cost)</option>
+              <option value="custom">Custom</option>
+            </select>
+          </div>
+
+          <div class="memory-budget-grid">
+            <div class="control-group">
+              <label for="mem-cfg-ceiling">Safe Context Ceiling (tokens)</label>
+              <input type="number" id="mem-cfg-ceiling" min="16000" max="180000" step="2000" />
+            </div>
+            <div class="control-group">
+              <label for="mem-cfg-trigger">Trigger High-Water (%)</label>
+              <input type="number" id="mem-cfg-trigger" min="65" max="92" step="1" />
+            </div>
+            <div class="control-group">
+              <label for="mem-cfg-target">Trim Target (%)</label>
+              <input type="number" id="mem-cfg-target" min="35" max="75" step="1" />
+            </div>
+            <div class="control-group">
+              <label for="mem-cfg-keep-recent">Min Verbatim Messages (L)</label>
+              <input type="number" id="mem-cfg-keep-recent" min="10" max="60" step="1" />
+            </div>
+            <div class="control-group">
+              <label for="mem-cfg-recent-blocks">Recent Detailed Blocks</label>
+              <input type="number" id="mem-cfg-recent-blocks" min="2" max="20" step="1" />
+            </div>
+            <div class="control-group">
+              <label for="mem-cfg-retrieved-blocks">Retrieved Archived (top-k)</label>
+              <input type="number" id="mem-cfg-retrieved-blocks" min="0" max="15" step="1" />
+            </div>
+            <div class="control-group">
+              <label for="mem-cfg-chunk-msgs">Max Messages per Block</label>
+              <input type="number" id="mem-cfg-chunk-msgs" min="10" max="50" step="1" />
+            </div>
+          </div>
+
+          <div class="control-group">
+            <label class="checkbox-row" style="margin-top:0;">
+              <input type="checkbox" id="mem-cfg-master-enabled" />
+              <span>Enable Master Story Synopsis</span>
+            </label>
+            <label class="checkbox-row">
+              <input type="checkbox" id="mem-cfg-state-enabled" />
+              <span>Enable Pinned State Card</span>
+            </label>
+          </div>
+
+          <div id="mem-cfg-preview" class="memory-cfg-preview"></div>
+        </div>
       </div>
 
       <div class="modal-footer">
         <button class="btn btn-ghost modal-close" data-close="modal-memory">Close</button>
         <div class="spacer"></div>
-        <button type="button" id="btn-save-memory-blocks" class="btn btn-primary">Save Block Edits</button>
+        <button type="button" id="btn-save-memory-blocks" class="btn btn-primary">Save Memory Changes</button>
       </div>
     </div>
   </div>

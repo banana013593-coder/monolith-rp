@@ -10,6 +10,7 @@ const DEFAULT_SETTINGS = {
   allowFallbacks: true,
   lastSyncAction: "",
   lastSyncAt: 0,
+  memoryConfig: null,
 };
 
 let dbPromise = null;
@@ -135,8 +136,10 @@ export async function saveChat(chat) {
   const now = Date.now();
   const record = {
     parentChatId: null,
-    summaryBlocks: [], // Reserved for Phase 4
-    archivedCount: 0,  // Reserved for Phase 4
+    summaryBlocks: [],
+    archivedCount: 0,
+    masterSummary: null,
+    stateCard: null,
     settings: {
       length: "medium",
       difficulty: 2,
@@ -215,6 +218,7 @@ export async function importDatabase(jsonData) {
     gistId: jsonData.settings?.gistId || currentSettings.gistId || "",
     lastSyncAction: currentSettings.lastSyncAction || "",
     lastSyncAt: currentSettings.lastSyncAt || 0,
+    memoryConfig: jsonData.settings?.memoryConfig ?? currentSettings.memoryConfig ?? null,
   };
   await saveSettings(mergedSettings);
 
