@@ -3,6 +3,9 @@ import { evaluateActiveLore, getLoreTypeLabel } from "./lore.js";
 import { getActiveHistorySlice } from "./memory.js";
 
 export const MAX_GALLERY_IMAGES = 5;
+export const LIGHTBOX_MIN_SCALE = 1;
+export const LIGHTBOX_MAX_SCALE = 5;
+export const LIGHTBOX_DOUBLE_TAP_SCALE = 2.5;
 
 const GROUP_DEFS = [
   { key: "active", label: "Active Lore" },
@@ -29,6 +32,7 @@ const galleryState = {
   cache: new Map(), // ownerKey -> images[]
   lightboxItems: [],
   lightboxIndex: 0,
+  lightboxZoom: { scale: 1, tx: 0, ty: 0 },
   scrollRaf: null,
 };
 
@@ -791,21 +795,508 @@ function renderEditGrid() {
   });
 }
 
+// --- LIGHTBOX ZOOM MATH (Pure helpers, testable in Node) ---
+export function clampLightboxTransform({
+  scale,
+  tx,
+  ty,
+  baseW,
+  baseH,
+  viewW,
+  viewH,
+  minScale = LIGHTBOX_MIN_SCALE,
+  maxScale = LIGHTBOX_MAX_SCALE,
+}) {
+  const s = Math.min(maxScale, Math.max(minScale, Number.isFinite(scale) ? scale : 1));
+  if (s <= 1) {
+    return { scale: s, tx: 0, ty: 0 };
+  }
+  const maxTx = Math.max(0, (Math.max(0, baseW) * s - Math.max(0, viewW)) / 2);
+  const maxTy = Math.max(0, (Math.max(0, baseH) * s - Math.max(0, viewH)) / 2);
+  const safeTx = Number.isFinite(tx) ? tx : 0;
+  const safeTy = Number.isFinite(ty) ? ty : 0;
+  return {
+    scale: s,
+    tx: maxTx === 0 ? 0 : Math.min(maxTx, Math.max(-maxTx, safeTx)),
+    ty: maxTy === 0 ? 0 : Math.min(maxTy, Math.max(-maxTy, safeTy)),
+  };
+}
+
+export function computePinchTransform({
+  startScale,
+  startTx,
+  startTy,
+  startDist,
+  currentDist,
+  startMidX,
+  startMidY,
+  currentMidX,
+  currentMidY,
+  centerX,
+  centerY,
+  baseW,
+  baseH,
+  viewW,
+  viewH,
+}) {
+  if (!Number.isFinite(startDist) || startDist <= 0) {
+    return clampLightboxTransform({
+      scale: startScale,
+      tx: startTx,
+      ty: startTy,
+      baseW,
+      baseH,
+      viewW,
+      viewH,
+    });
+  }
+
+  const safeStartScale = Math.max(0.01, Number.isFinite(startScale) ? startScale : 1);
+  const ox0 = startMidX - centerX;
+  const oy0 = startMidY - centerY;
+  const ix = (ox0 - startTx) / safeStartScale;
+  const iy = (oy0 - startTy) / safeStartScale;
+  const rawScale = Math.min(
+    LIGHTBOX_MAX_SCALE,
+    Math.max(LIGHTBOX_MIN_SCALE, safeStartScale * (currentDist / startDist))
+  );
+  const rawTx = currentMidX - centerX - ix * rawScale;
+  const rawTy = currentMidY - centerY - iy * rawScale;
+
+  return clampLightboxTransform({
+    scale: rawScale,
+    tx: rawTx,
+    ty: rawTy,
+    baseW,
+    baseH,
+    viewW,
+    viewH,
+  });
+}
+
+export function computeToggleZoomTransform({
+  currentScale,
+  pointX,
+  pointY,
+  centerX,
+  centerY,
+  baseW,
+  baseH,
+  viewW,
+  viewH,
+  targetScale = LIGHTBOX_DOUBLE_TAP_SCALE,
+}) {
+  if (currentScale > 1.05) {
+    return { scale: 1, tx: 0, ty: 0 };
+  }
+
+  const ox = pointX - centerX;
+  const oy = pointY - centerY;
+  const rawScale = Math.min(LIGHTBOX_MAX_SCALE, Math.max(LIGHTBOX_MIN_SCALE, targetScale));
+  const rawTx = ox * (1 - rawScale);
+  const rawTy = oy * (1 - rawScale);
+
+  return clampLightboxTransform({
+    scale: rawScale,
+    tx: rawTx,
+    ty: rawTy,
+    baseW,
+    baseH,
+    viewW,
+    viewH,
+  });
+}
+
 // --- FULLSCREEN LIGHTBOX ---
+let lightboxAnimTimer = null;
+let suppressBackdropClickUntil = 0;
+let lastTouchEndAt = 0;
+
+function getLightboxMetrics() {
+  const lightbox = $("gallery-lightbox");
+  const img = $("lightbox-img");
+  if (!lightbox || !img) {
+    return { baseW: 0, baseH: 0, viewW: 0, viewH: 0, centerX: 0, centerY: 0 };
+  }
+  const { tx, ty } = galleryState.lightboxZoom;
+  const rect = img.getBoundingClientRect();
+  return {
+    baseW: img.offsetWidth || rect.width / Math.max(1, galleryState.lightboxZoom.scale),
+    baseH: img.offsetHeight || rect.height / Math.max(1, galleryState.lightboxZoom.scale),
+    viewW: lightbox.clientWidth,
+    viewH: lightbox.clientHeight,
+    centerX: rect.left + rect.width / 2 - tx,
+    centerY: rect.top + rect.height / 2 - ty,
+  };
+}
+
+function applyLightboxTransform({ animate = false } = {}) {
+  const img = $("lightbox-img");
+  if (!img) return;
+  const { scale, tx, ty } = galleryState.lightboxZoom;
+
+  clearTimeout(lightboxAnimTimer);
+  if (animate) {
+    img.classList.add("is-animating");
+    lightboxAnimTimer = setTimeout(() => {
+      img.classList.remove("is-animating");
+    }, 220);
+  } else {
+    img.classList.remove("is-animating");
+  }
+
+  img.style.transform =
+    scale > 1.001 ? `translate3d(${tx}px, ${ty}px, 0) scale(${scale})` : "";
+  img.classList.toggle("is-zoomed", scale > 1.01);
+}
+
+function resetLightboxZoom({ animate = false } = {}) {
+  galleryState.lightboxZoom = { scale: 1, tx: 0, ty: 0 };
+  const img = $("lightbox-img");
+  if (img) img.classList.remove("is-dragging");
+  applyLightboxTransform({ animate });
+}
+
+function getTouchDistance(t1, t2) {
+  return Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+}
+
+function getTouchMidpoint(t1, t2) {
+  return {
+    x: (t1.clientX + t2.clientX) / 2,
+    y: (t1.clientY + t2.clientY) / 2,
+  };
+}
+
+function bindLightboxGestures() {
+  const lightbox = $("gallery-lightbox");
+  const img = $("lightbox-img");
+  const stage = lightbox?.querySelector(".lightbox-stage");
+  if (!lightbox || !img || !stage) return;
+
+  let mode = null; // "pinch" | "pan" | null
+  let pinchState = null;
+  let panState = null;
+  let tapState = null;
+  let lastTap = null;
+  let gestureDidPinch = false;
+  let gestureDidDrag = false;
+  let mouseDrag = null;
+
+  img.addEventListener("transitionend", (e) => {
+    if (e.propertyName === "transform") {
+      clearTimeout(lightboxAnimTimer);
+      img.classList.remove("is-animating");
+    }
+  });
+
+  const beginPinch = (touches) => {
+    const t1 = touches[0];
+    const t2 = touches[1];
+    const mid = getTouchMidpoint(t1, t2);
+    const metrics = getLightboxMetrics();
+    mode = "pinch";
+    gestureDidPinch = true;
+    tapState = null;
+    img.classList.remove("is-animating");
+    pinchState = {
+      startScale: galleryState.lightboxZoom.scale,
+      startTx: galleryState.lightboxZoom.tx,
+      startTy: galleryState.lightboxZoom.ty,
+      startDist: getTouchDistance(t1, t2),
+      startMidX: mid.x,
+      startMidY: mid.y,
+      metrics,
+    };
+  };
+
+  const beginPan = (touch) => {
+    mode = "pan";
+    img.classList.remove("is-animating");
+    panState = {
+      startX: touch.clientX,
+      startY: touch.clientY,
+      startTx: galleryState.lightboxZoom.tx,
+      startTy: galleryState.lightboxZoom.ty,
+      metrics: getLightboxMetrics(),
+    };
+  };
+
+  lightbox.addEventListener(
+    "touchstart",
+    (e) => {
+      if (lightbox.classList.contains("hidden")) return;
+      if (e.target instanceof Element && e.target.closest("button")) return;
+
+      if (e.touches.length === 2) {
+        e.preventDefault();
+        beginPinch(e.touches);
+      } else if (e.touches.length === 1) {
+        const touch = e.touches[0];
+        gestureDidPinch = false;
+        gestureDidDrag = false;
+        tapState = {
+          startX: touch.clientX,
+          startY: touch.clientY,
+          targetIsImg: e.target === img,
+          moved: false,
+        };
+        if (galleryState.lightboxZoom.scale > 1.01) {
+          beginPan(touch);
+        } else {
+          mode = null;
+          panState = null;
+        }
+      }
+    },
+    { passive: false }
+  );
+
+  lightbox.addEventListener(
+    "touchmove",
+    (e) => {
+      if (lightbox.classList.contains("hidden")) return;
+
+      if (e.touches.length === 2) {
+        e.preventDefault();
+        if (mode !== "pinch" || !pinchState) {
+          beginPinch(e.touches);
+        }
+        const t1 = e.touches[0];
+        const t2 = e.touches[1];
+        const mid = getTouchMidpoint(t1, t2);
+        const dist = getTouchDistance(t1, t2);
+        galleryState.lightboxZoom = computePinchTransform({
+          startScale: pinchState.startScale,
+          startTx: pinchState.startTx,
+          startTy: pinchState.startTy,
+          startDist: pinchState.startDist,
+          currentDist: dist,
+          startMidX: pinchState.startMidX,
+          startMidY: pinchState.startMidY,
+          currentMidX: mid.x,
+          currentMidY: mid.y,
+          ...pinchState.metrics,
+        });
+        applyLightboxTransform();
+        return;
+      }
+
+      if (e.touches.length === 1) {
+        const touch = e.touches[0];
+        if (tapState && Math.hypot(touch.clientX - tapState.startX, touch.clientY - tapState.startY) >= 10) {
+          tapState.moved = true;
+        }
+
+        if (mode === "pan" && panState) {
+          e.preventDefault();
+          const dx = touch.clientX - panState.startX;
+          const dy = touch.clientY - panState.startY;
+          if (Math.hypot(dx, dy) > 6) {
+            gestureDidDrag = true;
+          }
+          galleryState.lightboxZoom = clampLightboxTransform({
+            scale: galleryState.lightboxZoom.scale,
+            tx: panState.startTx + dx,
+            ty: panState.startTy + dy,
+            ...panState.metrics,
+          });
+          applyLightboxTransform();
+        }
+      }
+    },
+    { passive: false }
+  );
+
+  const handleTouchEnd = (e) => {
+    if (lightbox.classList.contains("hidden")) return;
+    lastTouchEndAt = Date.now();
+
+    // Smooth 2-to-1 finger handoff while zoomed
+    if (e.touches.length === 1) {
+      pinchState = null;
+      if (galleryState.lightboxZoom.scale > 1.01) {
+        beginPan(e.touches[0]);
+      } else {
+        mode = null;
+        panState = null;
+      }
+      return;
+    }
+
+    if (e.touches.length === 0) {
+      const wasPinch = gestureDidPinch;
+      const wasDrag = gestureDidDrag;
+      const finishedTap = tapState;
+      mode = null;
+      pinchState = null;
+      panState = null;
+      tapState = null;
+      gestureDidPinch = false;
+      gestureDidDrag = false;
+
+      if (wasPinch || wasDrag) {
+        suppressBackdropClickUntil = Date.now() + 300;
+      }
+
+      if (galleryState.lightboxZoom.scale <= 1.02) {
+        resetLightboxZoom({ animate: true });
+      }
+
+      // Double-tap to zoom / reset on image
+      if (!wasPinch && !wasDrag && finishedTap?.targetIsImg && !finishedTap.moved && e.changedTouches.length === 1) {
+        const touch = e.changedTouches[0];
+        const now = Date.now();
+        if (
+          lastTap &&
+          now - lastTap.time <= 300 &&
+          Math.hypot(touch.clientX - lastTap.x, touch.clientY - lastTap.y) <= 32
+        ) {
+          e.preventDefault();
+          lastTap = null;
+          suppressBackdropClickUntil = now + 300;
+          const metrics = getLightboxMetrics();
+          galleryState.lightboxZoom = computeToggleZoomTransform({
+            currentScale: galleryState.lightboxZoom.scale,
+            pointX: touch.clientX,
+            pointY: touch.clientY,
+            ...metrics,
+          });
+          applyLightboxTransform({ animate: true });
+        } else {
+          lastTap = { time: now, x: touch.clientX, y: touch.clientY };
+        }
+      }
+    }
+  };
+
+  lightbox.addEventListener("touchend", handleTouchEnd, { passive: false });
+  lightbox.addEventListener("touchcancel", handleTouchEnd, { passive: false });
+
+  // Backdrop click close (only when unzoomed and not immediately after a drag/pinch)
+  lightbox.addEventListener("click", (e) => {
+    if (Date.now() < suppressBackdropClickUntil) return;
+    if (galleryState.lightboxZoom.scale > 1.01) return;
+    if (e.target === lightbox || e.target === stage) {
+      closeLightbox();
+    }
+  });
+
+  // Desktop double-click zoom toggle
+  img.addEventListener("dblclick", (e) => {
+    if (lightbox.classList.contains("hidden")) return;
+    if (Date.now() - lastTouchEndAt < 500) return;
+    e.preventDefault();
+    const metrics = getLightboxMetrics();
+    galleryState.lightboxZoom = computeToggleZoomTransform({
+      currentScale: galleryState.lightboxZoom.scale,
+      pointX: e.clientX,
+      pointY: e.clientY,
+      ...metrics,
+    });
+    applyLightboxTransform({ animate: true });
+  });
+
+  // Desktop wheel zoom anchored at cursor
+  lightbox.addEventListener(
+    "wheel",
+    (e) => {
+      if (lightbox.classList.contains("hidden")) return;
+      if (e.target instanceof Element && e.target.closest("button")) return;
+      e.preventDefault();
+      const metrics = getLightboxMetrics();
+      const factor = Math.exp(-e.deltaY * 0.002);
+      const next = computePinchTransform({
+        startScale: galleryState.lightboxZoom.scale,
+        startTx: galleryState.lightboxZoom.tx,
+        startTy: galleryState.lightboxZoom.ty,
+        startDist: 1,
+        currentDist: factor,
+        startMidX: e.clientX,
+        startMidY: e.clientY,
+        currentMidX: e.clientX,
+        currentMidY: e.clientY,
+        ...metrics,
+      });
+      if (next.scale <= 1.01) {
+        resetLightboxZoom();
+      } else {
+        galleryState.lightboxZoom = next;
+        applyLightboxTransform();
+      }
+    },
+    { passive: false }
+  );
+
+  // Desktop mouse drag-to-pan when zoomed
+  img.addEventListener("mousedown", (e) => {
+    if (e.button !== 0 || lightbox.classList.contains("hidden")) return;
+    if (galleryState.lightboxZoom.scale <= 1.01) return;
+    e.preventDefault();
+    img.classList.remove("is-animating");
+    img.classList.add("is-dragging");
+    mouseDrag = {
+      startX: e.clientX,
+      startY: e.clientY,
+      startTx: galleryState.lightboxZoom.tx,
+      startTy: galleryState.lightboxZoom.ty,
+      moved: false,
+      metrics: getLightboxMetrics(),
+    };
+  });
+
+  window.addEventListener("mousemove", (e) => {
+    if (!mouseDrag) return;
+    const dx = e.clientX - mouseDrag.startX;
+    const dy = e.clientY - mouseDrag.startY;
+    if (Math.hypot(dx, dy) > 4) mouseDrag.moved = true;
+    galleryState.lightboxZoom = clampLightboxTransform({
+      scale: galleryState.lightboxZoom.scale,
+      tx: mouseDrag.startTx + dx,
+      ty: mouseDrag.startTy + dy,
+      ...mouseDrag.metrics,
+    });
+    applyLightboxTransform();
+  });
+
+  window.addEventListener("mouseup", () => {
+    if (!mouseDrag) return;
+    if (mouseDrag.moved) {
+      suppressBackdropClickUntil = Date.now() + 200;
+    }
+    mouseDrag = null;
+    img.classList.remove("is-dragging");
+  });
+
+  // Re-clamp pan bounds on orientation change / resize
+  window.addEventListener("resize", () => {
+    if (lightbox.classList.contains("hidden")) return;
+    if (galleryState.lightboxZoom.scale <= 1.01) return;
+    galleryState.lightboxZoom = clampLightboxTransform({
+      ...galleryState.lightboxZoom,
+      ...getLightboxMetrics(),
+    });
+    applyLightboxTransform();
+  });
+}
+
 function openLightbox(items, index) {
   galleryState.lightboxItems = items;
   galleryState.lightboxIndex = index;
+  resetLightboxZoom();
   renderLightbox();
   $("gallery-lightbox").classList.remove("hidden");
 }
 
 function closeLightbox() {
+  resetLightboxZoom();
   $("gallery-lightbox").classList.add("hidden");
 }
 
 function renderLightbox() {
   const items = galleryState.lightboxItems;
   if (!items.length) return;
+  resetLightboxZoom();
   const idx = galleryState.lightboxIndex;
   const current = items[idx];
 
@@ -918,9 +1409,7 @@ export function initGallery(ctx) {
     e.stopPropagation();
     stepLightbox(1);
   };
-  $("gallery-lightbox").addEventListener("click", (e) => {
-    if (e.target === $("gallery-lightbox")) closeLightbox();
-  });
+  bindLightboxGestures();
 
   document.addEventListener("keydown", (e) => {
     const lbOpen = !$("gallery-lightbox").classList.contains("hidden");
